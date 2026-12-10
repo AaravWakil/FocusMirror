@@ -605,14 +605,51 @@ function UpgradeSuite({ activityUsage }: { activityUsage: ActivityItem[] }) {
     } catch { setSound('off') }
   }
   const joinRoom = () => {
-    if (!roomCode.trim()) return
+    const code = roomCode.trim().toUpperCase()
+    if (code.length < 3) {
+      setRoomStatus('Enter a room code with at least 3 characters')
+      return
+    }
+
     roomSocket?.close()
-    const socket = new WebSocket(`${WS_BASE ? WS_BASE.replace(/^http/, 'ws') : `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}`}/ws/rooms/${encodeURIComponent(roomCode.trim().toUpperCase())}`)
-    socket.onopen = () => { setRoomStatus('Connected'); socket.send(JSON.stringify({ type: 'join', name: roomName.trim() || 'Study buddy', xp })) }
-    socket.onmessage = (event) => { try { const data = JSON.parse(event.data); if (data.type === 'presence') setPeers(data.peers || []) } catch { /* ignore malformed room messages */ } }
-    socket.onerror = () => setRoomStatus('Could not connect — check that the backend is running')
-    socket.onclose = () => { setRoomStatus('Disconnected'); setPeers([]) }
-    setRoomSocket(socket); window.localStorage.setItem('fm-room-code', roomCode.trim().toUpperCase()); window.localStorage.setItem('fm-room-name', roomName)
+    setRoomStatus('Connecting…')
+    setPeers([])
+
+    // WS_BASE is already the backend WebSocket origin (wss:// on Render).
+    const socket = new WebSocket(
+      `${WS_BASE}/ws/rooms/${encodeURIComponent(code)}`
+    )
+
+    socket.onopen = () => {
+      setRoomStatus('Connected')
+      socket.send(JSON.stringify({
+        type: 'join',
+        name: roomName.trim() || 'Study buddy',
+        xp,
+      }))
+    }
+
+    socket.onmessage = (event) => {
+      try {
+        const data = JSON.parse(event.data)
+        if (data.type === 'presence') setPeers(data.peers || [])
+      } catch {
+        // Ignore malformed room messages.
+      }
+    }
+
+    socket.onerror = () => {
+      setRoomStatus('Connection failed. Check the backend WebSocket.')
+    }
+
+    socket.onclose = () => {
+      setRoomStatus('Disconnected')
+      setPeers([])
+    }
+
+    setRoomSocket(socket)
+    window.localStorage.setItem('fm-room-code', code)
+    window.localStorage.setItem('fm-room-name', roomName)
   }
   const leaveRoom = () => { roomSocket?.close(); setRoomSocket(null); setPeers([]); setRoomStatus('Not connected') }
   useEffect(() => { if (roomSocket?.readyState === WebSocket.OPEN) roomSocket.send(JSON.stringify({ type: 'score', name: roomName, xp })) }, [xp, roomName, roomSocket])

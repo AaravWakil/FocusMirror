@@ -37,7 +37,8 @@ app.add_middleware(
     # development ports (Vite may select a different port if configured).
     allow_origins=["http://localhost:5173", "http://127.0.0.1:5173",
                    "http://localhost:4173", "http://127.0.0.1:4173",
-                   "http://localhost:8443", "http://127.0.0.1:8443"],
+                   "http://localhost:8443", "http://127.0.0.1:8443",
+                   "https://focusmirror-frontend.onrender.com",     ],
     allow_origin_regex=r"^https?://(localhost|127\.0\.0\.1)(:\d+)?$",
     allow_credentials=True,
     allow_methods=["*"],
@@ -118,7 +119,7 @@ def _foreground_process_name():
 
 def _activity_monitor_loop():
     while True:
-        if tracking_state == "active" and tracking_session_id:
+        if tracking_state == "active" and tracking_sessśion_id:
             app_name = _foreground_process_name()
             if app_name:
                 try:
@@ -278,96 +279,4 @@ def foreground_application():
     name = _foreground_process_name()
     return {"name": name or "Unavailable", "supported": name is not None}
 
-@app.websocket("/ws/rooms/{room_code}")
-async def study_room_socket(websocket: WebSocket, room_code: str):
-    code = "".join(ch for ch in room_code.upper() if ch.isalnum())[:24]
-    if len(code) < 3:
-        await websocket.close(code=1008, reason="Room code must be at least 3 characters")
-        return
-    await websocket.accept()
-    joined = False
-    try:
-        while True:
-            payload = await websocket.receive_json()
-            kind = payload.get("type")
-            if kind not in {"join", "score"}:
-                continue
-            name = str(payload.get("name", "Study buddy")).strip()[:32] or "Study buddy"
-            try:
-                xp = max(0, min(10_000_000, int(payload.get("xp", 0))))
-            except (TypeError, ValueError):
-                xp = 0
-            async with room_lock:
-                room = room_members.setdefault(code, {})
-                if kind == "join":
-                    joined = True
-                if joined:
-                    room[websocket] = {"name": name, "xp": xp}
-                    await broadcast_room(code)
-    except WebSocketDisconnect:
-        pass
-    except Exception:
-        pass
-    finally:
-        if joined:
-            async with room_lock:
-                members = room_members.get(code, {})
-                members.pop(websocket, None)
-                if members:
-                    await broadcast_room(code)
-                else:
-                    room_members.pop(code, None)
-
-
-@app.websocket("/ws/focus")
-async def focus_socket(websocket: WebSocket):
-    await websocket.accept()
-    tracker = FocusTracker(away_threshold=5)
-    tracker.start_session()
-    cascade = cv2.CascadeClassifier(cv2.data.haarcascades + "haarcascade_frontalface_default.xml")
-    try:
-        while True:
-            message = await websocket.receive()
-            if message.get("text"):
-                command = message["text"].strip().lower()
-                if command == "pause":
-                    tracker.pause()
-                elif command == "resume":
-                    tracker.resume()
-                continue
-            payload = message.get("bytes")
-            if not payload:
-                continue
-            frame_array = np.frombuffer(payload, dtype=np.uint8)
-            frame = cv2.imdecode(frame_array, cv2.IMREAD_COLOR)
-            if frame is None:
-                continue
-            gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
-            faces = cascade.detectMultiScale(gray, scaleFactor=1.1, minNeighbors=5, minSize=(60, 60))
-            present = len(faces) > 0
-            tracker.update(present)
-            stats = tracker.get_stats()
-            await websocket.send_text(json.dumps({
-                **stats, "face_detected": present,
-                "status": "PRESENT" if present else "AWAY"
-            }))
-    except WebSocketDisconnect:
-        pass
-    except Exception:
-        # A closed browser tab or lost camera should not crash the API process.
-        pass
-    finally:
-        stats = tracker.end_session()
-        started_at = tracker.get_start_datetime()
-        ended_at = tracker.get_end_datetime()
-        if started_at and ended_at and stats["total_time"] >= 1:
-            try:
-                save_monitoring_session(
-                    started_at=started_at, ended_at=ended_at,
-                    focus_seconds=stats["focus_time"], away_seconds=stats["away_time"],
-                    interruptions=stats["interruptions"],
-                    focus_percentage=stats["focus_percentage"],
-                    subject="General Study", task="Webcam Focus Monitoring"
-                )
-            except Exception:
-                pass
+ś
