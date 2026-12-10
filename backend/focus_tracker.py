@@ -139,7 +139,8 @@ class FocusTracker:
             "interruptions": self.interruptions,
             "focus_percentage": round(focus_percentage, 2),
             "total_time": round(total_time, 2),
-            "is_away": self.is_away
+            "is_away": self.is_away,
+            "face_detected": self.face_detected
         }
 
     def end_session(self):
