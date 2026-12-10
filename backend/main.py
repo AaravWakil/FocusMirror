@@ -118,15 +118,25 @@ def _foreground_process_name():
 
 
 def _activity_monitor_loop():
+    
+def _activity_monitor_loop():
     while True:
-       if tracking_state == "active" and tracking_session_id:
+        if tracking_state == "active" and tracking_session_id:
             app_name = _foreground_process_name()
             if app_name:
                 try:
-                    add_activity_time("app", app_name, 1, tracking_session_id)
+                    add_activity_time(
+                        "app",
+                        app_name,
+                        1,
+                        tracking_session_id
+                    )
                 except Exception:
                     pass
+
         time.sleep(1)
+
+
 
 
 @app.on_event("startup")
