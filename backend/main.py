@@ -293,6 +293,96 @@ def activity_summary(days: int = 7, current: bool = False):
 # LIVE STUDY ROOMS — WebSocket
 # ---------------------------------------------------------
 
+
+def decode_webcam_frame(frame_bytes: bytes):
+    """Decode a binary JPEG frame received from the browser."""
+    image_array = np.frombuffer(frame_bytes, dtype=np.uint8)
+    frame = cv2.imdecode(image_array, cv2.IMREAD_COLOR)
+    if frame is None:
+        return None
+    return frame
+
+
+@app.websocket("/ws/focus")
+async def webcam_focus_socket(websocket: WebSocket):
+    await websocket.accept()
+
+    tracker = FocusTracker()
+    tracker.start_session()
+
+    face_detector = cv2.CascadeClassifier(
+        cv2.data.haarcascades +
+        "haarcascade_frontalface_default.xml"
+    )
+
+    try:
+        while True:
+            message = await websocket.receive()
+
+            if message.get("type") == "websocket.disconnect":
+                break
+
+            # Handle pause/resume commands.
+            text_message = message.get("text")
+
+            if text_message == "pause":
+                tracker.pause()
+                await websocket.send_json(tracker.get_stats())
+                continue
+
+            if text_message == "resume":
+                tracker.resume()
+                await websocket.send_json(tracker.get_stats())
+                continue
+
+            if text_message == "stop":
+                break
+
+            # The frontend sends binary JPEG images.
+            frame_bytes = message.get("bytes")
+            if not frame_bytes:
+                continue
+
+            frame = decode_webcam_frame(frame_bytes)
+            if frame is None:
+                continue
+
+            gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+
+            faces = face_detector.detectMultiScale(
+                gray,
+                scaleFactor=1.1,
+                minNeighbors=5,
+                minSize=(30, 30)
+            )
+
+            tracker.update(len(faces) > 0)
+
+            await websocket.send_json(tracker.get_stats())
+
+    except WebSocketDisconnect:
+        pass
+
+    except Exception as exc:
+        print(f"Webcam focus WebSocket error: {exc}")
+
+    finally:
+        try:
+            tracker.end_session()
+            stats = tracker.get_stats()
+
+            if stats.get("total_time", 0) >= 1:
+                save_monitoring_session(
+                    started_at=tracker.get_start_datetime(),
+                    ended_at=tracker.get_end_datetime(),
+                    focus_seconds=stats.get("focus_time", 0),
+                    away_seconds=stats.get("away_time", 0),
+                    interruptions=stats.get("interruptions", 0),
+                    focus_percentage=stats.get("focus_percentage", 0),
+                )
+        except Exception as exc:
+            print(f"Could not save webcam monitoring session: {exc}")
+
 @app.websocket("/ws/rooms/{room_code}")
 async def study_room_socket(websocket: WebSocket, room_code: str):
     code = "".join(
