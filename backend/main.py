@@ -117,12 +117,14 @@ def _foreground_process_name():
         return None
 
 
-def _activity_monitor_loop():
+
     
+
 def _activity_monitor_loop():
     while True:
         if tracking_state == "active" and tracking_session_id:
             app_name = _foreground_process_name()
+
             if app_name:
                 try:
                     add_activity_time(
@@ -135,6 +137,9 @@ def _activity_monitor_loop():
                     pass
 
         time.sleep(1)
+
+
+
 
 
 
