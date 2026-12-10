@@ -119,7 +119,7 @@ def _foreground_process_name():
 
 def _activity_monitor_loop():
     while True:
-        if tracking_state == "active" and tracking_sessśion_id:
+       if tracking_state == "active" and tracking_session_id:
             app_name = _foreground_process_name()
             if app_name:
                 try:
@@ -274,6 +274,82 @@ def activity_summary(days: int = 7, current: bool = False):
     return [{"source": row[0], "name": row[1], "seconds": round(row[2], 1)} for row in rows]
 
 @app.get("/api/activity/foreground")
+# ---------------------------------------------------------
+# LIVE STUDY ROOMS — WebSocket
+# ---------------------------------------------------------
+
+@app.websocket("/ws/rooms/{room_code}")
+async def study_room_socket(websocket: WebSocket, room_code: str):
+    code = "".join(
+        ch for ch in room_code.upper() if ch.isalnum()
+    )[:24]
+
+    if len(code) < 3:
+        await websocket.close(
+            code=1008,
+            reason="Room code must be at least 3 characters"
+        )
+        return
+
+    await websocket.accept()
+    joined = False
+
+    try:
+        while True:
+            payload = await websocket.receive_json()
+
+            if not isinstance(payload, dict):
+                continue
+
+            kind = payload.get("type")
+
+            if kind not in {"join", "score"}:
+                continue
+
+            # A participant must join before updating their score.
+            if kind == "score" and not joined:
+                continue
+
+            name = str(
+                payload.get("name", "Study buddy")
+            ).strip()[:32] or "Study buddy"
+
+            try:
+                xp = int(payload.get("xp", 0))
+                xp = max(0, min(10_000_000, xp))
+            except (TypeError, ValueError):
+                xp = 0
+
+            async with room_lock:
+                room = room_members.setdefault(code, {})
+
+                if kind == "join":
+                    joined = True
+
+                if joined:
+                    room[websocket] = {
+                        "name": name,
+                        "xp": xp
+                    }
+
+                    await broadcast_room(code)
+
+    except WebSocketDisconnect:
+        pass
+
+    except Exception as exc:
+        print(f"Study room WebSocket error: {exc}")
+
+    finally:
+        if joined:
+            async with room_lock:
+                members = room_members.get(code, {})
+                members.pop(websocket, None)
+
+                if members:
+                    await broadcast_room(code)
+                else:
+                    room_members.pop(code, None)
 def foreground_application():
     """Return the foreground Windows process name; unsupported elsewhere."""
     name = _foreground_process_name()
