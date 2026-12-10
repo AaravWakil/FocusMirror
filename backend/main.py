@@ -279,4 +279,3 @@ def foreground_application():
     name = _foreground_process_name()
     return {"name": name or "Unavailable", "supported": name is not None}
 
-ś
