@@ -8,7 +8,9 @@ chrome.runtime.onInstalled.addListener(() => {
 chrome.alarms.onAlarm.addListener(async (alarm) => {
   if (alarm.name !== ALARM) return;
   try {
-    const statusResponse = await fetch(`${API}/api/tracking/status`);
+    const { token } = await chrome.storage.local.get('token');
+    const auth = { Authorization: `Bearer ${token || ''}` };
+    const statusResponse = await fetch(`${API}/api/tracking/status`, { headers: auth });
     if (!statusResponse.ok) return;
     const { state } = await statusResponse.json();
     if (state !== 'active') return;
@@ -20,7 +22,7 @@ chrome.alarms.onAlarm.addListener(async (alarm) => {
     if (!['http:', 'https:'].includes(url.protocol)) return;
     await fetch(`${API}/api/activity/heartbeat`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { ...auth, 'Content-Type': 'application/json' },
       body: JSON.stringify({ source: 'website', name: url.hostname.replace(/^www\./, ''), seconds: 30 })
     });
   } catch (error) {

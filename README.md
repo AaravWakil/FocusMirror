@@ -62,7 +62,8 @@ By default, Vite proxies `/api` and `/ws` to `http://127.0.0.1:8000`, avoiding b
 | Foreground Windows app | `GET /api/activity/foreground` |
 | Website/app activity heartbeats | `POST /api/activity/heartbeat` |
 | Session active/paused/stopped state | `POST /api/tracking/state` |
-| Live face-presence/focus metrics | OpenCV + `FocusTracker` |
+| Live face-presence/focus metrics | OpenCV + `FocusTracker` over `WS /ws/focus` |
+| Study room presence, chat and shared timer | `WS /ws/rooms/{room_code}` |
 | Environment refresh | `POST /api/environment/read` |
 | Environment history | `GET /api/environment/history` |
 | Snapshot persistence | `POST /api/snapshots` |
@@ -70,7 +71,7 @@ By default, Vite proxies `/api` and `/ws` to `http://127.0.0.1:8000`, avoiding b
 
 ## Webcam privacy and operation
 
-The browser asks for webcam permission. While the webcam is on, it sends reduced-size JPEG frames to the Python backend running on your own computer. OpenCV detects whether a face is present; the tracker estimates present/away time and interruptions. The backend does not save the video stream. When the camera is stopped or the WebSocket disconnects, the monitoring summary is saved to SQLite if it ran for at least one second.
+The browser asks for webcam permission. While the webcam is on, it sends reduced-size JPEG frames to the configured Python backend (your computer during local use, or the deployed server when using the public site). OpenCV detects whether a face is present; the tracker estimates present/away time and interruptions. The backend does not save the video stream. When the camera is stopped or the WebSocket disconnects, the monitoring summary is saved to SQLite if it ran for at least one second.
 
 Face presence is only an availability signal; it cannot determine whether someone is truly concentrating.
 
@@ -108,7 +109,7 @@ The Focus Studio area is linked from the left navigation and adds the following 
 - **Journal and session review:** journal entries and per-session review notes are saved locally in the browser. Session duration, focus/away time and interruption metrics come from the backend history.
 - **Distraction limits:** configurable warning thresholds for currently tracked sites/apps. FocusMirror displays when a threshold is reached; it does not silently block applications or browser tabs.
 - **Ambient atmosphere:** locally generated rain-like and brown-noise ambience using the browser Audio API. No audio stream is downloaded.
-- **Live study rooms and leaderboard:** ephemeral WebSocket rooms broadcast participant display names and XP to other connected clients. No account system or permanent room history is created. With the default `127.0.0.1` backend binding, rooms are for this computer only. To allow trusted devices on your private LAN, the host must deliberately change the backend bind address to `0.0.0.0`, allow the port through the local firewall, and connect to the host's LAN address. Do not expose this unauthenticated development server to the public internet.
+- **Live study rooms:** ephemeral WebSocket rooms broadcast participant presence and XP, a shared 25-minute timer, and room chat to connected participants. Chat and room state are held in server memory only; they are not retained after everyone leaves or the backend restarts. No account system or permanent room history is created. With the default `127.0.0.1` backend binding, rooms are for this computer only. The public Render deployment can connect users through its shared backend, but this unauthenticated room feature should only be used with people you trust. Do not expose a self-hosted development server to the public internet.
 - **Daily/weekly challenges:** progress is calculated from real sessions and completed planner tasks.
 - **Visual upgrades:** animated page entrance, gradient accent header, animated timer ring, celebration banner, existing six accent palettes, and browser full-screen mode. Reduced-motion preferences are respected.
 
@@ -119,6 +120,7 @@ The planner, journal, session-review notes, and distraction warning thresholds a
 ### Verification performed for this release
 
 - Python backend module compiles successfully.
-- Backend smoke checks pass for API health, room joining, participant presence and live XP updates.
+- Backend smoke checks pass for API health, foreground-app route, room joining, participant presence, chat and shared timer updates.
+- Focus tracker unit tests pass for focus/away accumulation and pause handling.
 - The updated React/TypeScript source passes TypeScript TSX transpilation (syntax check).
 - A full Vite production build could not be run in the packaging environment because npm registry access timed out. On the target Windows computer, run `npm install` in `frontend`, then `npm run build` to perform the full dependency-backed build.

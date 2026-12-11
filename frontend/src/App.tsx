@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
-import { api, WS_BASE, type DashboardData, type ApiSession } from './api'
+import { ProfileCard, useUser } from './Account'
+import { api, wsUrl, WS_BASE, type DashboardData, type ApiSession } from './api'
 import {
   Activity,
   BarChart3,
@@ -56,6 +57,10 @@ function sessionFromApi(row: ApiSession): Session {
   return { subject: row.subject || 'Study', task: row.task || 'Focus session', time, duration, score: Math.round(score), color: 'violet' }
 }
 
+function localISO(d = new Date()) {
+  return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 19)
+}
+
 function formatTime(totalSeconds: number) {
   const minutes = Math.floor(totalSeconds / 60)
   const seconds = totalSeconds % 60
@@ -63,6 +68,7 @@ function formatTime(totalSeconds: number) {
 }
 
 export default function App() {
+  const { goal } = useUser()
   const [darkMode, setDarkMode] = useState(() => {
     const saved = window.localStorage.getItem('focus-mirror-theme')
     return saved ? saved === 'dark' : window.matchMedia('(prefers-color-scheme: dark)').matches
@@ -142,8 +148,24 @@ export default function App() {
     return () => window.clearInterval(poll)
   }, [])
 
+  useEffect(() => {
+    let socket: WebSocket, retry = 0, closed = false
+    const connect = () => {
+      socket = new WebSocket(wsUrl('/ws/live'))
+      socket.onmessage = (event) => {
+        if (JSON.parse(event.data).type !== 'changed') return
+        refreshDashboard(period)
+        api.activitySummary(7, true).then(setActivityUsage).catch(() => undefined)
+        window.dispatchEvent(new Event('fm-changed'))
+      }
+      socket.onclose = () => { if (!closed) retry = window.setTimeout(connect, 2000) }
+    }
+    connect()
+    return () => { closed = true; window.clearTimeout(retry); socket.close() }
+  }, [period])
+
   const startSession = () => {
-    setSessionStartedAt(new Date().toISOString())
+    setSessionStartedAt(localISO())
     setElapsed(0)
     setSessionPaused(false)
     setSessionActive(true)
@@ -158,7 +180,7 @@ export default function App() {
   }
 
   const endSession = async () => {
-    const endedAt = new Date().toISOString()
+    const endedAt = localISO()
     api.trackingState('stopped').catch(() => undefined)
     if (elapsed > 0 && sessionStartedAt) {
       try {
@@ -238,23 +260,7 @@ export default function App() {
             </a>
           </div>
 
-          <div className="relative flex items-center gap-3 border-t border-slate-200 px-5 py-5 dark:border-slate-800">
-            <div className="grid size-10 place-items-center rounded-full bg-slate-900 text-xs font-bold text-white dark:bg-violet-600">FM</div>
-            <div className="min-w-0 flex-1">
-              <p className="truncate text-sm font-semibold">Your workspace</p>
-              <p className="truncate text-xs text-slate-500">Local profile</p>
-            </div>
-            <button onClick={() => setProfileOpen((open) => !open)} className="grid size-8 place-items-center rounded-lg text-slate-400 transition hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200" aria-label="Account options">
-              <MoreHorizontal size={18} />
-            </button>
-            {profileOpen && (
-              <div className="absolute right-4 bottom-16 z-50 w-52 rounded-xl border border-slate-200 bg-white p-2 text-sm shadow-xl dark:border-slate-700 dark:bg-slate-900">
-                <p className="px-3 py-2 text-xs font-semibold text-slate-400">ACCOUNT</p>
-                <button className="w-full rounded-lg px-3 py-2 text-left font-medium hover:bg-slate-50 dark:hover:bg-slate-800" onClick={() => { setProfileOpen(false); document.querySelector('#sessions')?.scrollIntoView() }}>View session history</button>
-                <button className="w-full rounded-lg px-3 py-2 text-left font-medium hover:bg-slate-50 dark:hover:bg-slate-800" onClick={() => setProfileOpen(false)}>Close menu</button>
-              </div>
-            )}
-          </div>
+          <ProfileCard />
         </div>
       </aside>
 
@@ -319,9 +325,12 @@ export default function App() {
                 <h1 className="text-3xl font-bold tracking-[-0.04em] sm:text-4xl">Make today count.</h1>
                 <p className="mt-2 text-sm text-slate-500 sm:text-base">A clear view of your study rhythm and environment.</p>
               </div>
-              <div className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white p-1 text-sm shadow-sm dark:border-slate-700 dark:bg-slate-900">
+              <div className="flex items-center gap-2">
+                <button onClick={() => refreshDashboard()} className="flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-600 shadow-sm hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300" aria-label="Refresh dashboard"><RefreshCw size={14} /> Refresh</button>
+                <div className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white p-1 text-sm shadow-sm dark:border-slate-700 dark:bg-slate-900">
                 <button onClick={() => setPeriod('week')} className={`rounded-lg px-4 py-2 font-semibold transition ${period === 'week' ? 'bg-slate-900 text-white dark:bg-violet-600' : 'text-slate-500 hover:bg-slate-50 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white'}`}>This week</button>
                 <button onClick={() => setPeriod('month')} className={`rounded-lg px-4 py-2 font-semibold transition ${period === 'month' ? 'bg-slate-900 text-white dark:bg-violet-600' : 'text-slate-500 hover:bg-slate-50 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white'}`}>This month</button>
+                </div>
               </div>
             </div>
 
@@ -349,7 +358,7 @@ export default function App() {
               <MetricCard icon={<Clock3 />} label="Focused time" value={`${Math.floor(((dashboard?.monitoring.focus_seconds || 0) + (dashboard?.study.total_hours || 0) * 3600) / 3600)}h ${Math.round((((dashboard?.monitoring.focus_seconds || 0) + (dashboard?.study.total_hours || 0) * 3600) % 3600) / 60)}m`} change={`${dashboard?.monitoring.sessions || 0} monitored`} note="Recorded in your database" tone="violet" />
               <MetricCard icon={<Brain />} label="Average focus" value={`${dashboard?.monitoring.focus_percentage ?? 0}%`} change="Live history" note="Webcam monitoring sessions" tone="blue" />
               <MetricCard icon={<Check />} label="Tasks completed" value={String(dashboard?.study.completed_tasks ?? 0)} change={`${dashboard?.study.sessions ?? 0} study sessions`} note="Marked complete when saved" tone="emerald" />
-              <MetricCard icon={<Zap />} label="Current streak" value="—" change="Not calculated" note="No streak data stored yet" tone="amber" />
+              <MetricCard icon={<Zap />} label="Current streak" value={`${dashboard?.streak ?? 0} ${dashboard?.streak === 1 ? 'day' : 'days'}`} change="Live history" note="Consecutive days with a session" tone="amber" />
             </div>
           </section>
 
@@ -372,7 +381,7 @@ export default function App() {
                   <button key={item.day} className="group flex h-full min-w-0 flex-1 flex-col items-center justify-end gap-3" onClick={() => setSelectedDay(item.day)} aria-label={`${item.day}: ${item.focus}% focus, ${item.hours}`}>
                     <span className={`text-xs font-semibold transition ${selectedDay === item.day ? 'text-violet-700 opacity-100' : 'text-slate-500 opacity-0 group-hover:opacity-100'}`}>{item.focus}%</span>
                     <span className="relative flex h-[170px] w-full max-w-12 items-end overflow-hidden rounded-lg bg-slate-100 dark:bg-slate-800">
-                      <span className={`w-full rounded-lg transition-all duration-500 ${selectedDay === item.day ? 'bg-violet-600 shadow-lg shadow-violet-200 dark:bg-violet-500 dark:shadow-none' : 'bg-violet-200 group-hover:bg-violet-300 dark:bg-violet-500/25 dark:group-hover:bg-violet-500/40'}`} style={{ height: `${item.focus}%` }} />
+                      <span className={`w-full rounded-lg transition-all duration-500 ${selectedDay === item.day ? 'bg-violet-600 shadow-lg shadow-violet-200 dark:bg-violet-500 dark:shadow-none' : 'bg-violet-300 group-hover:bg-violet-400 dark:bg-violet-500/25 dark:group-hover:bg-violet-500/40'}`} style={{ height: `${item.focus}%` }} />
                     </span>
                     <span className={`text-xs font-semibold ${selectedDay === item.day ? 'text-slate-950 dark:text-white' : 'text-slate-400'}`}>{item.day}</span>
                   </button>
@@ -392,16 +401,16 @@ export default function App() {
               <div className="relative mx-auto mt-8 grid size-48 place-items-center">
                 <svg className="absolute inset-0 -rotate-90" viewBox="0 0 120 120" aria-hidden="true">
                   <circle cx="60" cy="60" r="52" fill="none" stroke="currentColor" className="text-slate-100 dark:text-slate-800" strokeWidth="8" />
-                  <circle cx="60" cy="60" r="52" fill="none" stroke="#7c3aed" strokeWidth="8" strokeLinecap="round" strokeDasharray="327" strokeDashoffset={327 - 327 * Math.min(1, ((dashboard?.daily?.[6]?.focus_minutes || 0) / 180))} />
+                  <circle cx="60" cy="60" r="52" fill="none" stroke="#7c3aed" strokeWidth="8" strokeLinecap="round" strokeDasharray="327" strokeDashoffset={327 - 327 * Math.min(1, ((dashboard?.daily?.[6]?.focus_minutes || 0) / goal))} />
                 </svg>
                 <div className="text-center">
-                  <span className="block text-4xl font-bold tracking-[-0.05em]">{Math.round(Math.min(100, ((dashboard?.daily?.[6]?.focus_minutes || 0) / 180) * 100))}%</span>
-                  <span className="mt-1 block text-xs font-medium text-slate-500">{Math.floor((dashboard?.daily?.[6]?.focus_minutes || 0) / 60)}h {Math.round((dashboard?.daily?.[6]?.focus_minutes || 0) % 60)}m of 3h</span>
+                  <span className="block text-4xl font-bold tracking-[-0.05em]">{Math.round(Math.min(100, ((dashboard?.daily?.[6]?.focus_minutes || 0) / goal) * 100))}%</span>
+                  <span className="mt-1 block text-xs font-medium text-slate-500">{Math.floor((dashboard?.daily?.[6]?.focus_minutes || 0) / 60)}h {Math.round((dashboard?.daily?.[6]?.focus_minutes || 0) % 60)}m of {Math.round(goal / 6) / 10}h</span>
                 </div>
               </div>
               <div className="mt-auto flex items-center gap-3 rounded-xl border border-violet-100 bg-violet-50 p-4 dark:border-violet-500/20 dark:bg-violet-500/10">
                 <span className="grid size-9 place-items-center rounded-lg bg-white text-violet-600 dark:bg-violet-500/20 dark:text-violet-300"><Target size={18} /></span>
-                <p className="text-sm text-slate-600 dark:text-slate-300"><strong className="text-slate-950 dark:text-white">{Math.max(0, Math.round(180 - (dashboard?.daily?.[6]?.focus_minutes || 0)))} minutes</strong> left to hit your goal</p>
+                <p className="text-sm text-slate-600 dark:text-slate-300"><strong className="text-slate-950 dark:text-white">{Math.max(0, Math.round(goal - (dashboard?.daily?.[6]?.focus_minutes || 0)))} minutes</strong> left to hit your goal</p>
               </div>
             </div>
           </section>
@@ -426,9 +435,7 @@ export default function App() {
                   <h2 className="section-title">Recent sessions</h2>
                   <p className="section-subtitle">Your latest focused study blocks</p>
                 </div>
-                <button onClick={() => setShowAllSessions((show) => !show)} className="text-sm font-semibold text-violet-700 hover:text-violet-900">
-                  {showAllSessions ? 'Show recent' : 'View all'}
-                </button>
+                <div className="flex items-center gap-3"><button onClick={() => refreshDashboard()} className="flex items-center gap-1 text-xs font-semibold text-slate-500 hover:text-violet-700"><RefreshCw size={13} /> Refresh</button><button onClick={() => setShowAllSessions((show) => !show)} className="text-sm font-semibold text-violet-700 hover:text-violet-900">{showAllSessions ? 'Show recent' : 'View all'}</button></div>
               </div>
               <div>
                 {sessions.slice(0, showAllSessions ? sessions.length : 3).map((session, index) => (
@@ -488,6 +495,8 @@ type ActivityItem = { source: 'website' | 'app'; name: string; seconds: number }
 type PlannerTask = { id: string; title: string; date: string; minutes: number; done: boolean }
 type JournalEntry = { id: string; date: string; title: string; body: string; minutes: number }
 type RoomPeer = { name: string; xp: number }
+type RoomMessage = { name: string; text: string; sent_at: string }
+type RoomTimer = { running: boolean; ends_at: number | null }
 
 function readStored<T>(key: string, fallback: T): T {
   try { const raw = window.localStorage.getItem(key); return raw ? JSON.parse(raw) as T : fallback } catch { return fallback }
@@ -499,7 +508,7 @@ function UpgradeSuite({ activityUsage }: { activityUsage: ActivityItem[] }) {
   const [journal, setJournal] = useState<JournalEntry[]>(() => readStored('fm-journal-v1', []))
   const [sessionNotes, setSessionNotes] = useState<Record<number, string>>(() => readStored('fm-session-notes-v1', {}))
   const [taskTitle, setTaskTitle] = useState('')
-  const [taskDate, setTaskDate] = useState(new Date().toISOString().slice(0, 10))
+  const [taskDate, setTaskDate] = useState(localISO().slice(0, 10))
   const [taskMinutes, setTaskMinutes] = useState(45)
   const [noteTitle, setNoteTitle] = useState('Study reflection')
   const [noteBody, setNoteBody] = useState('')
@@ -517,14 +526,18 @@ function UpgradeSuite({ activityUsage }: { activityUsage: ActivityItem[] }) {
   const [roomStatus, setRoomStatus] = useState('Not connected')
   const [peers, setPeers] = useState<RoomPeer[]>([])
   const [roomSocket, setRoomSocket] = useState<WebSocket | null>(null)
+  const [roomMessages, setRoomMessages] = useState<RoomMessage[]>([])
+  const [roomMessage, setRoomMessage] = useState('')
+  const [roomTimer, setRoomTimer] = useState<RoomTimer>({ running: false, ends_at: null })
+  const [roomTimerNow, setRoomTimerNow] = useState(Date.now())
   const [celebrate, setCelebrate] = useState(false)
   const audioRef = useRef<{ context: AudioContext; source: AudioBufferSourceNode; gain: GainNode } | null>(null)
 
+  const refreshHistory = () => api.sessions().then(setHistory).catch(() => undefined)
   useEffect(() => {
-    const load = () => api.sessions().then(setHistory).catch(() => undefined)
-    load()
-    const poll = window.setInterval(load, 15000)
-    return () => window.clearInterval(poll)
+    refreshHistory()
+    window.addEventListener('fm-changed', refreshHistory)
+    return () => window.removeEventListener('fm-changed', refreshHistory)
   }, [])
   useEffect(() => { window.localStorage.setItem('fm-planner-v1', JSON.stringify(planner)) }, [planner])
   useEffect(() => { window.localStorage.setItem('fm-journal-v1', JSON.stringify(journal)) }, [journal])
@@ -556,20 +569,20 @@ function UpgradeSuite({ activityUsage }: { activityUsage: ActivityItem[] }) {
   const levelProgress = xp % 500 / 500 * 100
   const dates = [...new Set(history.map((s) => (s.started_at || '').slice(0, 10)).filter(Boolean))].sort().reverse()
   const monitoredSessions = history.filter((s) => Number(s.focus_seconds || 0) + Number(s.away_seconds || 0) > 0)
-  const webcamFocus = monitoredSessions.length ? Math.round(monitoredSessions.reduce((sum, s) => sum + Number(s.focus_percentage || 0), 0) / monitoredSessions.length) : null
+  const webcamFocus = monitoredSessions.length ? Math.round(100 * monitoredSessions.reduce((sum, s) => sum + Number(s.focus_seconds || 0), 0) / monitoredSessions.reduce((sum, s) => sum + Number(s.focus_seconds || 0) + Number(s.away_seconds || 0), 0)) : null
   const webcamAwayMinutes = Math.round(monitoredSessions.reduce((sum, s) => sum + Number(s.away_seconds || 0), 0) / 60)
   const webcamInterruptions = monitoredSessions.reduce((sum, s) => sum + Number(s.interruptions || 0), 0)
   let streak = 0
   const cursor = new Date(); cursor.setHours(0, 0, 0, 0)
-  if (!dates.includes(cursor.toISOString().slice(0, 10))) cursor.setDate(cursor.getDate() - 1)
-  while (dates.includes(cursor.toISOString().slice(0, 10))) { streak += 1; cursor.setDate(cursor.getDate() - 1) }
+  if (!dates.includes(localISO(cursor).slice(0, 10))) cursor.setDate(cursor.getDate() - 1)
+  while (dates.includes(localISO(cursor).slice(0, 10))) { streak += 1; cursor.setDate(cursor.getDate() - 1) }
   const achievements = [
     { title: 'First steps', detail: 'Complete your first study session', unlocked: history.length >= 1 },
     { title: 'Deep work', detail: 'Log 5 focused hours', unlocked: totalMinutes >= 300 },
     { title: 'Consistency', detail: 'Build a 3-day streak', unlocked: streak >= 3 },
     { title: 'Planner pro', detail: 'Complete 5 planned tasks', unlocked: planner.filter((t) => t.done).length >= 5 },
   ]
-  const today = new Date().toISOString().slice(0, 10)
+  const today = localISO().slice(0, 10)
   const todayTasks = planner.filter((t) => t.date === today)
   const challengeDone = history.some((s) => (s.started_at || '').slice(0, 10) === today && Number(s.duration_minutes || 0) >= 25)
 
@@ -580,7 +593,7 @@ function UpgradeSuite({ activityUsage }: { activityUsage: ActivityItem[] }) {
   }
   const saveNote = () => {
     if (!noteBody.trim()) return
-    setJournal((old) => [{ id: crypto.randomUUID(), date: new Date().toISOString(), title: noteTitle.trim() || 'Study note', body: noteBody.trim(), minutes: 0 }, ...old])
+    setJournal((old) => [{ id: crypto.randomUUID(), date: localISO(), title: noteTitle.trim() || 'Study note', body: noteBody.trim(), minutes: 0 }, ...old])
     setNoteBody('')
     setCelebrate(true); window.setTimeout(() => setCelebrate(false), 1800)
   }
@@ -632,7 +645,7 @@ function UpgradeSuite({ activityUsage }: { activityUsage: ActivityItem[] }) {
     socket.onmessage = (event) => {
       try {
         const data = JSON.parse(event.data)
-        if (data.type === 'presence') setPeers(data.peers || [])
+        if (data.type === 'presence' || data.type === 'room_state') { setPeers(data.peers || []); if (data.timer) setRoomTimer(data.timer); if (data.messages) setRoomMessages(data.messages) }
       } catch {
         // Ignore malformed room messages.
       }
@@ -651,7 +664,21 @@ function UpgradeSuite({ activityUsage }: { activityUsage: ActivityItem[] }) {
     window.localStorage.setItem('fm-room-code', code)
     window.localStorage.setItem('fm-room-name', roomName)
   }
-  const leaveRoom = () => { roomSocket?.close(); setRoomSocket(null); setPeers([]); setRoomStatus('Not connected') }
+  const leaveRoom = () => { roomSocket?.close(); setRoomSocket(null); setPeers([]); setRoomMessages([]); setRoomTimer({ running: false, ends_at: null }); setRoomStatus('Not connected') }
+  const sendRoomMessage = () => {
+    const text = roomMessage.trim()
+    if (!text || roomSocket?.readyState !== WebSocket.OPEN) return
+    roomSocket.send(JSON.stringify({ type: 'chat', text }))
+    setRoomMessage('')
+  }
+  const controlRoomTimer = (action: 'start' | 'stop') => {
+    if (roomSocket?.readyState === WebSocket.OPEN) roomSocket.send(JSON.stringify({ type: 'timer', action, seconds: 1500 }))
+  }
+  useEffect(() => {
+    if (!roomTimer.running) return
+    const tick = window.setInterval(() => setRoomTimerNow(Date.now()), 1000)
+    return () => window.clearInterval(tick)
+  }, [roomTimer.running])
   useEffect(() => { if (roomSocket?.readyState === WebSocket.OPEN) roomSocket.send(JSON.stringify({ type: 'score', name: roomName, xp })) }, [xp, roomName, roomSocket])
   const enterFullscreen = async () => {
     try { if (!document.fullscreenElement) await document.documentElement.requestFullscreen(); else await document.exitFullscreen() } catch { setFullscreen(Boolean(document.fullscreenElement)) }
@@ -684,12 +711,12 @@ function UpgradeSuite({ activityUsage }: { activityUsage: ActivityItem[] }) {
       <div className="card p-5 sm:p-6"><h3 className="font-bold">Study journal</h3><p className="section-subtitle">Capture what you learned and what to improve next time</p><input className="field-input mt-4" value={noteTitle} onChange={(e) => setNoteTitle(e.target.value)} aria-label="Journal title" /><textarea className="field-input mt-2 min-h-28 w-full resize-y" placeholder="What did you learn? What felt difficult?" value={noteBody} onChange={(e) => setNoteBody(e.target.value)} /><button className="primary-button mt-2" onClick={saveNote}>Save journal entry</button><div className="mt-4 max-h-48 space-y-2 overflow-auto">{journal.slice(0, 5).map((n) => <article key={n.id} className="rounded-xl bg-slate-50 p-3 dark:bg-slate-800/60"><p className="text-sm font-semibold">{n.title}</p><p className="mt-1 whitespace-pre-wrap text-xs text-slate-500">{n.body}</p><p className="mt-2 text-[10px] text-slate-400">{new Date(n.date).toLocaleString()}</p></article>)}</div></div>
     </div>
     <div className="grid gap-6 xl:grid-cols-2">
-      <div className="card p-5 sm:p-6"><h3 className="font-bold">Focus heatmap & session review</h3><p className="section-subtitle">Saved sessions by day; select a session to inspect its notes and webcam stats</p><div className="mt-4 flex flex-wrap gap-1.5">{Array.from({ length: 84 }, (_, i) => { const d = new Date(); d.setDate(d.getDate() - (83 - i)); const key = d.toISOString().slice(0, 10); const mins = history.filter((s) => (s.started_at || '').slice(0, 10) === key).reduce((sum, s) => sum + Number(s.duration_minutes || 0), 0); return <span key={key} title={`${key}: ${Math.round(mins)} minutes`} className={`heat-cell ${mins >= 120 ? 'heat-4' : mins >= 60 ? 'heat-3' : mins >= 25 ? 'heat-2' : mins > 0 ? 'heat-1' : ''}`} /> })}</div><div className="mt-5 flex items-center justify-between"><h4 className="text-sm font-semibold">{new Date(new Date().getFullYear(), new Date().getMonth() + calendarOffset, 1).toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}</h4><div className="flex gap-2"><button className="secondary-button min-h-8 px-2" onClick={() => setCalendarOffset((v) => v - 1)} aria-label="Previous month">‹</button><button className="secondary-button min-h-8 px-2" onClick={() => setCalendarOffset(0)}>Today</button><button className="secondary-button min-h-8 px-2" onClick={() => setCalendarOffset((v) => Math.min(0, v + 1))} aria-label="Next month">›</button></div></div><div className="mt-2 grid grid-cols-7 gap-1 text-center">{['S','M','T','W','T','F','S'].map((day, i) => <span key={`${day}-${i}`} className="py-1 text-[10px] font-bold text-slate-400">{day}</span>)}{Array.from({ length: new Date(new Date().getFullYear(), new Date().getMonth() + calendarOffset, 1).getDay() }, (_, i) => <span key={`blank-${i}`} />)}{Array.from({ length: new Date(new Date().getFullYear(), new Date().getMonth() + calendarOffset + 1, 0).getDate() }, (_, i) => { const date = new Date(new Date().getFullYear(), new Date().getMonth() + calendarOffset, i + 1); const key = `${date.getFullYear()}-${String(date.getMonth()+1).padStart(2,'0')}-${String(date.getDate()).padStart(2,'0')}`; const mins = history.filter((s) => (s.started_at || '').slice(0,10) === key).reduce((sum,s) => sum + Number(s.duration_minutes || 0),0); return <span key={key} title={`${key}: ${Math.round(mins)} study minutes`} className={`grid aspect-square place-items-center rounded-lg text-xs ${mins >= 60 ? 'bg-violet-600 text-white' : mins > 0 ? 'bg-violet-100 text-violet-800 dark:bg-violet-500/20 dark:text-violet-200' : 'text-slate-400'}`}>{i+1}</span> })}</div><div className="mt-4 max-h-72 space-y-2 overflow-auto">{history.length === 0 && <p className="text-sm text-slate-400">Complete a session to build your history.</p>}{history.map((s) => <div key={s.id} className="rounded-xl border border-slate-100 dark:border-slate-800"><button className="flex w-full items-center gap-3 p-3 text-left" onClick={() => setExpandedSession(expandedSession === s.id ? null : s.id)}><span className="min-w-0 flex-1"><span className="block truncate text-sm font-semibold">{s.task || 'Study session'}</span><span className="text-xs text-slate-400">{new Date(s.started_at).toLocaleString()} · {Math.round(s.duration_minutes || 0)} min</span></span><span className="text-xs font-semibold text-violet-600">{s.focus_percentage ?? (s.focus_rating ? s.focus_rating * 20 : '—')}% focus</span><span>⌄</span></button>{expandedSession === s.id && <div className="border-t border-slate-100 p-3 text-xs text-slate-500 dark:border-slate-800"><p>Subject: {s.subject || 'General study'}</p><p>Focused: {Math.round((s.focus_seconds || 0) / 60)} min · Away: {Math.round((s.away_seconds || 0) / 60)} min · Interruptions: {s.interruptions ?? 'Not measured'}</p><p className="mt-1 whitespace-pre-wrap">Original notes: {s.notes || 'No notes were attached when this session was saved.'}</p><label className="mt-3 block text-xs font-semibold">Your session review<textarea className="field-input mt-1 min-h-20 w-full" placeholder="What went well? What should you do next time?" value={sessionNotes[s.id] ?? ''} onChange={(e) => setSessionNotes((old) => ({ ...old, [s.id]: e.target.value }))} /></label><p className="mt-1 text-[10px] text-slate-400">Review notes are saved in this browser.</p></div>}</div>)}</div></div>
+      <div className="card p-5 sm:p-6"><div className="flex items-start justify-between gap-2"><div><h3 className="font-bold">Focus heatmap & session review</h3><p className="section-subtitle">Saved sessions by day; select a session to inspect its notes and webcam stats</p></div><button className="secondary-button min-h-8 px-2" onClick={refreshHistory}><RefreshCw size={13} /> Refresh</button></div><div className="mt-4 flex flex-wrap gap-1.5">{Array.from({ length: 84 }, (_, i) => { const d = new Date(); d.setDate(d.getDate() - (83 - i)); const key = d.toISOString().slice(0, 10); const mins = history.filter((s) => (s.started_at || '').slice(0, 10) === key).reduce((sum, s) => sum + Number(s.duration_minutes || 0), 0); return <span key={key} title={`${key}: ${Math.round(mins)} minutes`} className={`heat-cell ${mins >= 120 ? 'heat-4' : mins >= 60 ? 'heat-3' : mins >= 25 ? 'heat-2' : mins > 0 ? 'heat-1' : ''}`} /> })}</div><div className="mt-5 flex items-center justify-between"><h4 className="text-sm font-semibold">{new Date(new Date().getFullYear(), new Date().getMonth() + calendarOffset, 1).toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}</h4><div className="flex gap-2"><button className="secondary-button min-h-8 px-2" onClick={() => setCalendarOffset((v) => v - 1)} aria-label="Previous month">‹</button><button className="secondary-button min-h-8 px-2" onClick={() => setCalendarOffset(0)}>Today</button><button className="secondary-button min-h-8 px-2" onClick={() => setCalendarOffset((v) => Math.min(0, v + 1))} aria-label="Next month">›</button></div></div><div className="mt-2 grid grid-cols-7 gap-1 text-center">{['S','M','T','W','T','F','S'].map((day, i) => <span key={`${day}-${i}`} className="py-1 text-[10px] font-bold text-slate-400">{day}</span>)}{Array.from({ length: new Date(new Date().getFullYear(), new Date().getMonth() + calendarOffset, 1).getDay() }, (_, i) => <span key={`blank-${i}`} />)}{Array.from({ length: new Date(new Date().getFullYear(), new Date().getMonth() + calendarOffset + 1, 0).getDate() }, (_, i) => { const date = new Date(new Date().getFullYear(), new Date().getMonth() + calendarOffset, i + 1); const key = `${date.getFullYear()}-${String(date.getMonth()+1).padStart(2,'0')}-${String(date.getDate()).padStart(2,'0')}`; const mins = history.filter((s) => (s.started_at || '').slice(0,10) === key).reduce((sum,s) => sum + Number(s.duration_minutes || 0),0); return <span key={key} title={`${key}: ${Math.round(mins)} study minutes`} className={`grid aspect-square place-items-center rounded-lg text-xs ${mins >= 60 ? 'bg-violet-600 text-white' : mins > 0 ? 'bg-violet-100 text-violet-800 dark:bg-violet-500/20 dark:text-violet-200' : 'text-slate-400'}`}>{i+1}</span> })}</div><div className="mt-4 max-h-72 space-y-2 overflow-auto">{history.length === 0 && <p className="text-sm text-slate-400">Complete a session to build your history.</p>}{history.map((s) => <div key={s.id} className="rounded-xl border border-slate-100 dark:border-slate-800"><button className="flex w-full items-center gap-3 p-3 text-left" onClick={() => setExpandedSession(expandedSession === s.id ? null : s.id)}><span className="min-w-0 flex-1"><span className="block truncate text-sm font-semibold">{s.task || 'Study session'}</span><span className="text-xs text-slate-400">{new Date(s.started_at).toLocaleString()} · {Math.round(s.duration_minutes || 0)} min</span></span><span className="text-xs font-semibold text-violet-600">{s.focus_percentage ?? (s.focus_rating ? s.focus_rating * 20 : '—')}% focus</span><span>⌄</span></button>{expandedSession === s.id && <div className="border-t border-slate-100 p-3 text-xs text-slate-500 dark:border-slate-800"><p>Subject: {s.subject || 'General study'}</p><p>Focused: {Math.round((s.focus_seconds || 0) / 60)} min · Away: {Math.round((s.away_seconds || 0) / 60)} min · Interruptions: {s.interruptions ?? 'Not measured'}</p><p className="mt-1 whitespace-pre-wrap">Original notes: {s.notes || 'No notes were attached when this session was saved.'}</p><label className="mt-3 block text-xs font-semibold">Your session review<textarea className="field-input mt-1 min-h-20 w-full" placeholder="What went well? What should you do next time?" value={sessionNotes[s.id] ?? ''} onChange={(e) => setSessionNotes((old) => ({ ...old, [s.id]: e.target.value }))} /></label><p className="mt-1 text-[10px] text-slate-400">Review notes are saved in this browser.</p></div>}</div>)}</div></div>
       <div className="card p-5 sm:p-6"><h3 className="font-bold">Distraction limits</h3><p className="section-subtitle">Set warning thresholds for tracked websites and apps</p><div className="mt-4 space-y-3">{activityUsage.length === 0 && <p className="text-sm text-slate-400">Start tracking to see sites and apps here. Limits warn inside FocusMirror; they do not block apps.</p>}{activityUsage.slice(0, 6).map((a) => { const minutes = Math.round(a.seconds / 60); const limit = limits[`${a.source}:${a.name}`] ?? 30; const exceeded = minutes >= limit; return <div key={`${a.source}:${a.name}`} className="flex items-center gap-3"><div className="min-w-0 flex-1"><p className="truncate text-sm font-semibold">{a.name}</p><p className={`text-xs ${exceeded ? 'font-semibold text-rose-500' : 'text-slate-400'}`}>{minutes} min used {exceeded ? '· Limit reached' : ''}</p></div><label className="text-xs text-slate-500">Warn at <input className="field-input ml-1 w-16 p-1.5" type="number" min={1} max={1440} value={limit} onChange={(e) => setLimits((old) => ({ ...old, [`${a.source}:${a.name}`]: Math.max(1, Number(e.target.value)) }))} /></label></div> })}</div><p className="mt-4 text-xs text-slate-400">Website limits rely on the optional Chrome extension. Hard blocking requires a separate browser/OS permission layer and is intentionally not simulated.</p></div>
     </div>
     <div className="grid gap-6 xl:grid-cols-2">
       <div className="card p-5 sm:p-6"><h3 className="font-bold">Focus atmosphere</h3><p className="section-subtitle">Generated ambient noise runs locally in your browser</p><div className="mt-4 flex flex-wrap gap-2"><button className={sound === 'rain' ? 'primary-button' : 'secondary-button'} onClick={() => sound === 'rain' ? stopSound() : void startSound('rain')}>🌧 Soft rain</button><button className={sound === 'brown' ? 'primary-button' : 'secondary-button'} onClick={() => sound === 'brown' ? stopSound() : void startSound('brown')}>〰 Brown noise</button><button className="secondary-button" onClick={stopSound}>Stop sound</button></div><p className="mt-3 text-xs text-slate-400">Sound: {sound === 'off' ? 'off' : `${sound} playing`} · Keep volume low and stop any time.</p></div>
-      <div className="card p-5 sm:p-6"><h3 className="font-bold">Live study room & leaderboard</h3><p className="section-subtitle">Invite friends to the same FocusMirror backend using a shared room code</p><div className="mt-4 grid gap-2 sm:grid-cols-2"><input className="field-input" placeholder="Your display name" value={roomName} onChange={(e) => setRoomName(e.target.value)} /><input className="field-input uppercase" placeholder="Room code e.g. MATH26" value={roomCode} onChange={(e) => setRoomCode(e.target.value.toUpperCase())} /></div><div className="mt-3 flex flex-wrap gap-2"><button className="primary-button" onClick={joinRoom}>Join room</button><button className="secondary-button" onClick={leaveRoom}>Leave room</button></div><p className="mt-3 text-xs text-slate-400">{roomStatus}. For friends outside your computer, the host must make the backend reachable on their network and share its address safely.</p><div className="mt-3 space-y-2">{[...peers].sort((a, b) => b.xp - a.xp).map((p, i) => <div key={`${p.name}-${i}`} className="flex items-center justify-between rounded-lg bg-slate-50 p-2 text-sm dark:bg-slate-800/60"><span>{i + 1}. {p.name}</span><strong>{p.xp.toLocaleString()} XP</strong></div>)}{roomStatus !== 'Connected' && <p className="text-xs text-slate-400">No live participants yet. This leaderboard is only for connected room members.</p>}</div></div>
+      <div className="card p-5 sm:p-6"><h3 className="font-bold">Live study room & leaderboard</h3><p className="section-subtitle">Invite friends to the same FocusMirror backend using a shared room code</p><div className="mt-4 grid gap-2 sm:grid-cols-2"><input className="field-input" placeholder="Your display name" value={roomName} onChange={(e) => setRoomName(e.target.value)} /><input className="field-input uppercase" placeholder="Room code e.g. MATH26" value={roomCode} onChange={(e) => setRoomCode(e.target.value.toUpperCase())} /></div><div className="mt-3 flex flex-wrap gap-2"><button className="primary-button" onClick={joinRoom}>Join room</button><button className="secondary-button" onClick={leaveRoom}>Leave room</button><button className="secondary-button" disabled={roomStatus !== 'Connected'} onClick={() => roomSocket?.readyState === WebSocket.OPEN && roomSocket.send(JSON.stringify({ type: 'score', name: roomName, xp }))}><RefreshCw size={14} /> Sync</button></div><p className="mt-3 text-xs text-slate-400">{roomStatus}. For friends outside your computer, the host must make the backend reachable on their network and share its address safely.</p><div className="mt-3 space-y-2">{[...peers].sort((a, b) => b.xp - a.xp).map((p, i) => <div key={`${p.name}-${i}`} className="flex items-center justify-between rounded-lg bg-slate-50 p-2 text-sm dark:bg-slate-800/60"><span>{i + 1}. {p.name}</span><strong>{p.xp.toLocaleString()} XP</strong></div>)}{roomStatus !== 'Connected' && <p className="text-xs text-slate-400">No live participants yet. Connect to share a room.</p>}</div><div className="mt-4 rounded-xl border border-slate-200 p-3 dark:border-slate-700"><div className="flex items-center justify-between gap-2"><div><p className="text-sm font-semibold">Shared 25-minute timer</p><p className="text-xs text-slate-400">Synchronized with everyone in this room</p></div><strong className="text-lg tabular-nums">{roomTimer.running && roomTimer.ends_at ? formatTime(Math.max(0, Math.ceil(roomTimer.ends_at - roomTimerNow / 1000))) : '25:00'}</strong></div><div className="mt-2 flex gap-2"><button className="primary-button" disabled={roomStatus !== 'Connected'} onClick={() => controlRoomTimer('start')}>Start shared timer</button><button className="secondary-button" disabled={roomStatus !== 'Connected'} onClick={() => controlRoomTimer('stop')}>Stop</button></div></div><div className="mt-4 rounded-xl border border-slate-200 p-3 dark:border-slate-700"><p className="text-sm font-semibold">Room chat</p><div className="mt-2 max-h-36 space-y-2 overflow-y-auto">{roomMessages.map((m, i) => <p key={`${m.sent_at}-${i}`} className="text-xs"><strong>{m.name}:</strong> {m.text}</p>)}{roomMessages.length === 0 && <p className="text-xs text-slate-400">No messages yet.</p>}</div><div className="mt-2 flex gap-2"><input className="field-input min-w-0 flex-1" value={roomMessage} onChange={(e) => setRoomMessage(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') sendRoomMessage() }} placeholder="Message your room" maxLength={300} /><button className="primary-button" disabled={roomStatus !== 'Connected' || !roomMessage.trim()} onClick={sendRoomMessage}>Send</button></div></div></div>
     </div>
     <div className="card p-5 sm:p-6"><div className="flex flex-wrap items-center justify-between gap-2"><div><h3 className="font-bold">Daily & weekly challenges</h3><p className="section-subtitle">Small, measurable goals based on your saved activity</p></div><span className="rounded-full bg-emerald-50 px-3 py-1 text-xs font-semibold text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300">{todayTasks.filter((t) => t.done).length}/{todayTasks.length} today's tasks done</span></div><div className="mt-4 grid gap-3 sm:grid-cols-3"><div className="rounded-xl bg-slate-50 p-4 dark:bg-slate-800/50"><p className="text-sm font-semibold">Daily: one 25-minute session</p><p className="mt-1 text-xs text-slate-500">{challengeDone ? 'Completed' : 'Not completed yet'}</p></div><div className="rounded-xl bg-slate-50 p-4 dark:bg-slate-800/50"><p className="text-sm font-semibold">Weekly: 5 study hours</p><p className="mt-1 text-xs text-slate-500">{Math.round(history.filter((s) => new Date(s.started_at).getTime() > Date.now() - 7 * 86400000).reduce((sum, s) => sum + Number(s.duration_minutes || 0), 0))}/300 minutes</p></div><div className="rounded-xl bg-slate-50 p-4 dark:bg-slate-800/50"><p className="text-sm font-semibold">Planner: finish 3 tasks</p><p className="mt-1 text-xs text-slate-500">{planner.filter((t) => t.done).length}/3 completed</p></div></div></div>
   </section>
@@ -765,7 +792,7 @@ function CameraSection({ onSessionSaved, sessionPaused, sessionActive }: { onSes
       }
       setCameraActive(true)
       setFocusStats(null)
-      const socket = new WebSocket(`${WS_BASE}/ws/focus`)
+      const socket = new WebSocket(wsUrl('/ws/focus'))
       socketRef.current = socket
       socket.onmessage = (event) => {
         try { setFocusStats(JSON.parse(event.data)) } catch { /* ignore malformed frames */ }

@@ -1,9 +1,0 @@
-{
-  "manifest_version": 3,
-  "name": "Focus Mirror Website Tracker",
-  "version": "1.0.0",
-  "description": "Tracks active website domains only while a Focus Mirror session is running.",
-  "permissions": ["tabs", "alarms"],
-  "host_permissions": ["http://127.0.0.1:8000/*", "http://localhost:8000/*"],
-  "background": { "service_worker": "service-worker.js" }
-}

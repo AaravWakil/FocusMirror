@@ -1,6 +1,8 @@
 import sqlite3
 from pathlib import Path
 
+from auth import current_user
+
 BASE_DIR = Path(__file__).resolve().parent
 DATA_DIR = BASE_DIR / "data"
 DB_PATH = DATA_DIR / "focus_mirror.db"
@@ -8,8 +10,26 @@ DB_PATH = DATA_DIR / "focus_mirror.db"
 DATA_DIR.mkdir(exist_ok=True)
 
 
+_ready = set()
+
+
+def db_path():
+    uid = current_user.get()  # each signed-in user gets a private database
+    return DATA_DIR / f"user_{uid}.db" if uid else DB_PATH
+
+
 def get_connection():
-    return sqlite3.connect(DB_PATH)
+    path = db_path()
+    if path not in _ready:
+        _ready.add(path)
+        initialise_database()
+    return sqlite3.connect(path)
+
+
+def update_monitoring_session(row_id, ended_at, focus, away, interruptions, percentage):
+    with get_connection() as conn:
+        conn.execute("UPDATE sessions SET ended_at=?,duration_minutes=?,focus_seconds=?,away_seconds=?,interruptions=?,focus_percentage=? WHERE id=?",
+                     (ended_at, (focus + away) / 60, focus, away, interruptions, percentage, row_id))
 
 
 def initialise_database():

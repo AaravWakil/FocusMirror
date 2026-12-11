@@ -4,10 +4,12 @@ export const WS_BASE = API_BASE
   : `${window.location.protocol === 'https:' ? 'wss' : 'ws'}://${window.location.host}`
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const token = localStorage.getItem('fm-token')
   const response = await fetch(`${API_BASE}${path}`, {
     ...init,
-    headers: { ...(init?.body instanceof Blob ? {} : { 'Content-Type': 'application/json' }), ...init?.headers },
+    headers: { ...(init?.body instanceof Blob ? {} : { 'Content-Type': 'application/json' }), ...(token ? { Authorization: `Bearer ${token}` } : {}), ...init?.headers },
   })
+  if (response.status === 401 && token) { localStorage.removeItem('fm-token'); location.reload() }
   if (!response.ok) {
     let message = `Request failed (${response.status})`
     try { const body = await response.json(); message = body.detail || message } catch {}
@@ -32,12 +34,16 @@ export type ApiSession = {
   focus_percentage: number | null
 }
 export type DashboardData = {
+  streak: number
   study: { sessions: number; total_hours: number; average_rating: number; completion_rate: number; completed_tasks: number }
   monitoring: { sessions: number; focus_seconds: number; away_seconds: number; focus_percentage: number; interruptions: number }
   daily: { day: string; focus: number; focus_minutes: number; total_minutes: number }[]
   recent_sessions: ApiSession[]
   environment: { recorded_at: string; lux: number; motion: number | null; source: string } | null
 }
+export const wsUrl = (path: string) => `${WS_BASE}${path}?token=${localStorage.getItem('fm-token') || ''}`
+export const call = request
+
 export const api = {
   health: () => request<{status:string}>('/api/health'),
   dashboard: (period: 'week' | 'month' = 'week') => request<DashboardData>(`/api/dashboard?period=${period}`),

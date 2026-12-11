@@ -16,11 +16,13 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
-from analytics import sessions_to_dataframe
+import auth
+from auth import current_user
+from fastapi.responses import JSONResponse
 from database import (
     initialise_database, save_session, save_sensor_reading,
     get_sessions, get_sensor_readings, save_monitoring_session,
-    add_activity_time, get_activity_usage,
+    add_activity_time, get_activity_usage, update_monitoring_session, db_path,
 )
 from focus_tracker import FocusTracker
 from sensor import get_sensor_reading
@@ -31,6 +33,16 @@ SNAPSHOT_DIR = BASE_DIR / "snapshots"
 SNAPSHOT_DIR.mkdir(exist_ok=True)
 
 app = FastAPI(title="Focus Mirror API", version="2.0.0")
+@app.middleware("http")
+async def require_user(request: Request, call_next):
+    path = request.url.path
+    if request.method != "OPTIONS" and path.startswith("/api/") and path != "/api/health" and not path.startswith("/api/auth/"):
+        uid = auth.user_for(request.headers.get("authorization", "").removeprefix("Bearer "))
+        if uid is None:
+            return JSONResponse({"detail": "Sign in required"}, status_code=401)
+        current_user.set(uid)
+    return await call_next(request)
+
 app.add_middleware(
     CORSMiddleware,
     # Keep explicit origins for the common Vite ports and allow other local
@@ -76,19 +88,20 @@ class ActivityHeartbeatIn(BaseModel):
 def rows_as_dicts(rows):
     return [dict(zip(SESSION_COLUMNS, row)) for row in rows]
 
-tracking_state = "stopped"
-tracking_session_id = None
+tracking: dict[str, tuple] = {}  # user -> (state, session key)
 activity_monitor_thread = None
 
 # Ephemeral study rooms: presence and XP are broadcast only while participants
 # are connected. No accounts, private messages, or permanent identity data.
 room_members: dict[str, dict[WebSocket, dict[str, object]]] = {}
+room_shared: dict[str, dict[str, object]] = {}
 room_lock = asyncio.Lock()
 
 async def broadcast_room(room_code: str) -> None:
     members = room_members.get(room_code, {})
     peers = list(members.values())
-    message = json.dumps({"type": "presence", "peers": peers})
+    shared = room_shared.setdefault(room_code, {"timer": {"running": False, "ends_at": None}, "messages": []})
+    message = json.dumps({"type": "room_state", "peers": peers, "timer": shared["timer"], "messages": shared["messages"]})
     stale = []
     for socket in list(members.keys()):
         try:
@@ -122,27 +135,15 @@ def _foreground_process_name():
 
 def _activity_monitor_loop():
     while True:
-        if tracking_state == "active" and tracking_session_id:
-            app_name = _foreground_process_name()
-
-            if app_name:
+        for uid, (state, key) in list(tracking.items()):
+            name = _foreground_process_name() if state == "active" else None
+            if name:
                 try:
-                    add_activity_time(
-                        "app",
-                        app_name,
-                        1,
-                        tracking_session_id
-                    )
-                except Exception:
-                    pass
-
+                    current_user.set(uid)
+                    add_activity_time("app", name, 1, key)
+                except Exception as exc:
+                    print(f"Activity monitor: {exc}")
         time.sleep(1)
-
-
-
-
-
-
 
 @app.on_event("startup")
 def startup():
@@ -207,6 +208,12 @@ def dashboard(period: str = "week"):
             "focus_minutes": round(f / 60, 1),
             "total_minutes": round((f + a) / 60, 1)
         })
+    dates = {str(r.get("started_at"))[:10] for r in all_rows}
+    cursor, streak = datetime.now().date(), 0
+    if cursor.isoformat() not in dates:
+        cursor -= timedelta(days=1)
+    while cursor.isoformat() in dates:
+        streak, cursor = streak + 1, cursor - timedelta(days=1)
     latest_readings = get_sensor_readings(1)
     latest_env = None
     if latest_readings:
@@ -228,6 +235,7 @@ def dashboard(period: str = "week"):
             "interruptions": sum(int(r.get("interruptions") or 0) for r in monitoring),
         },
         "daily": daily,
+        "streak": streak,
         "recent_sessions": rows[:12],
         "environment": latest_env,
     }
@@ -253,42 +261,117 @@ async def upload_snapshot(request: Request):
         raise HTTPException(status_code=400, detail="Snapshot body is empty")
     try:
         saved = save_snapshot_bytes(body)
-        return {"saved": True, "filename": Path(saved).name}
+        name = f"{current_user.get()}_{uuid.uuid4().hex}.jpg"
+        Path(saved).rename(SNAPSHOT_DIR / name)
+        return {"saved": True, "filename": name}
     except Exception as exc:
         raise HTTPException(status_code=400, detail=f"Invalid image: {exc}")
 
 @app.get("/api/snapshots/{filename}")
 def get_snapshot(filename: str):
     path = (SNAPSHOT_DIR / filename).resolve()
-    if path.parent != SNAPSHOT_DIR.resolve() or not path.exists():
+    if not filename.startswith(current_user.get() + "_") or path.parent != SNAPSHOT_DIR.resolve() or not path.exists():
         raise HTTPException(status_code=404, detail="Snapshot not found")
     return FileResponse(path, media_type="image/jpeg")
 
 @app.post("/api/tracking/state")
 def set_tracking_state(payload: TrackingStateIn):
-    global tracking_state, tracking_session_id
-    if payload.state == "active" and tracking_state == "stopped":
-        tracking_session_id = uuid.uuid4().hex
-    tracking_state = payload.state
-    return {"state": tracking_state, "session_id": tracking_session_id}
+    uid = current_user.get()
+    state, key = tracking.get(uid, ("stopped", None))
+    if payload.state == "active" and state == "stopped":
+        key = uuid.uuid4().hex
+    tracking[uid] = (payload.state, key)
+    return {"state": payload.state, "session_id": key}
 
 @app.get("/api/tracking/status")
 def get_tracking_status():
-    return {"state": tracking_state, "session_id": tracking_session_id}
+    state, key = tracking.get(current_user.get(), ("stopped", None))
+    return {"state": state, "session_id": key}
 
 @app.post("/api/activity/heartbeat")
 def activity_heartbeat(payload: ActivityHeartbeatIn):
-    if tracking_state != "active":
-        return {"saved": False, "reason": "No active focus session"}
-    add_activity_time(payload.source, payload.name, payload.seconds, tracking_session_id or "")
+    state, key = tracking.get(current_user.get(), ("stopped", None))
+    if state != "active":
+        return {"saved": False}
+    add_activity_time(payload.source, payload.name, payload.seconds, key)
     return {"saved": True}
 
 @app.get("/api/activity/summary")
 def activity_summary(days: int = 7, current: bool = False):
-    rows = get_activity_usage(days, tracking_session_id) if current and tracking_session_id else ([] if current else get_activity_usage(days))
-    return [{"source": row[0], "name": row[1], "seconds": round(row[2], 1)} for row in rows]
+    key = tracking.get(current_user.get(), (None, None))[1]
+    rows = [] if current and not key else get_activity_usage(days, key if current else None)
+    return [{"source": r[0], "name": r[1], "seconds": round(r[2], 1)} for r in rows]
 
-@app.get("/api/activity/foreground")
+class LoginIn(BaseModel):
+    credential: str
+
+class ProfileIn(BaseModel):
+    name: str = Field(min_length=1, max_length=60)
+    goal: int = Field(ge=10, le=960)
+
+@app.get("/api/auth/config")
+def auth_config():
+    return {"client_id": auth.CLIENT_ID}
+
+@app.post("/api/auth/google")
+def google_login(payload: LoginIn):
+    try:
+        return {"token": auth.login(payload.credential)}
+    except Exception as exc:
+        raise HTTPException(status_code=401, detail=f"Google sign-in failed: {exc}")
+
+@app.post("/api/auth/logout")
+def sign_out(request: Request):
+    auth.logout(request.headers.get("authorization", "").removeprefix("Bearer "))
+    return {"ok": True}
+
+@app.get("/api/profile")
+def read_profile():
+    return auth.profile(current_user.get())
+
+@app.put("/api/profile")
+def write_profile(payload: ProfileIn):
+    auth.update_profile(current_user.get(), payload.name, payload.goal)
+    return auth.profile(current_user.get())
+
+@app.get("/api/state")
+def read_state():
+    return auth.get_state(current_user.get())
+
+@app.put("/api/state")
+def write_state(values: dict[str, str]):
+    if sum(map(len, values.values())) > 500_000:
+        raise HTTPException(status_code=413, detail="Saved data is too large")
+    auth.put_state(current_user.get(), values)
+    return {"saved": True}
+
+async def socket_user(websocket: WebSocket) -> bool:
+    uid = auth.user_for(websocket.query_params.get("token"))
+    if uid is None:
+        await websocket.close(code=1008)
+        return False
+    current_user.set(uid)
+    return True
+
+@app.websocket("/ws/live")
+async def live_updates(websocket: WebSocket):
+    if not await socket_user(websocket):
+        return
+    await websocket.accept()
+    last = None
+    try:
+        while True:
+            path = db_path()
+            mark = (path.stat().st_mtime_ns if path.exists() else 0, tracking.get(current_user.get()))
+            if mark != last:
+                last = mark
+                await websocket.send_json({"type": "changed"})
+            else:
+                await websocket.send_json({"type": "ping"})
+            await asyncio.sleep(1)
+    except Exception:
+        pass
+
 # ---------------------------------------------------------
 # LIVE STUDY ROOMS — WebSocket
 # ---------------------------------------------------------
@@ -305,7 +388,19 @@ def decode_webcam_frame(frame_bytes: bytes):
 
 @app.websocket("/ws/focus")
 async def webcam_focus_socket(websocket: WebSocket):
+    if not await socket_user(websocket):
+        return
     await websocket.accept()
+    row_id, saved_at = None, 0.0
+
+    def persist(stats):
+        nonlocal row_id
+        values = (stats["focus_time"], stats["away_time"], stats["interruptions"], stats["focus_percentage"])
+        now = datetime.now().isoformat(timespec="seconds")
+        if row_id is None:
+            row_id = save_monitoring_session(tracker.get_start_datetime(), now, *values)
+        else:
+            update_monitoring_session(row_id, now, *values)
 
     tracker = FocusTracker()
     tracker.start_session()
@@ -358,7 +453,11 @@ async def webcam_focus_socket(websocket: WebSocket):
 
             tracker.update(len(faces) > 0)
 
-            await websocket.send_json(tracker.get_stats())
+            stats = tracker.get_stats()
+            if stats["total_time"] >= 1 and time.time() - saved_at >= 2:
+                persist(stats)  # dashboard updates while the camera is running
+                saved_at = time.time()
+            await websocket.send_json(stats)
 
     except WebSocketDisconnect:
         pass
@@ -371,15 +470,8 @@ async def webcam_focus_socket(websocket: WebSocket):
             tracker.end_session()
             stats = tracker.get_stats()
 
-            if stats.get("total_time", 0) >= 1:
-                save_monitoring_session(
-                    started_at=tracker.get_start_datetime(),
-                    ended_at=tracker.get_end_datetime(),
-                    focus_seconds=stats.get("focus_time", 0),
-                    away_seconds=stats.get("away_time", 0),
-                    interruptions=stats.get("interruptions", 0),
-                    focus_percentage=stats.get("focus_percentage", 0),
-                )
+            if stats["total_time"] >= 1:
+                persist(stats)
         except Exception as exc:
             print(f"Could not save webcam monitoring session: {exc}")
 
@@ -400,6 +492,7 @@ async def study_room_socket(websocket: WebSocket, room_code: str):
     joined = False
 
     try:
+        await websocket.send_json({"type": "room_state", "peers": [], "timer": {"running": False, "ends_at": None}, "messages": []})
         while True:
             payload = await websocket.receive_json()
 
@@ -408,11 +501,34 @@ async def study_room_socket(websocket: WebSocket, room_code: str):
 
             kind = payload.get("type")
 
-            if kind not in {"join", "score"}:
+            if kind not in {"join", "score", "chat", "timer"}:
                 continue
 
-            # A participant must join before updating their score.
-            if kind == "score" and not joined:
+            # Participants must join before sending room updates.
+            if kind != "join" and not joined:
+                continue
+
+            if kind == "chat":
+                text = str(payload.get("text", "")).strip()[:300]
+                if not text:
+                    continue
+                async with room_lock:
+                    shared = room_shared.setdefault(code, {"timer": {"running": False, "ends_at": None}, "messages": []})
+                    shared["messages"].append({"name": str(room_members.get(code, {}).get(websocket, {}).get("name", "Study buddy")), "text": text, "sent_at": datetime.now().isoformat(timespec="seconds")})
+                    shared["messages"] = shared["messages"][-30:]
+                    await broadcast_room(code)
+                continue
+
+            if kind == "timer":
+                action = payload.get("action")
+                seconds = max(60, min(7200, int(payload.get("seconds", 1500) or 1500)))
+                async with room_lock:
+                    shared = room_shared.setdefault(code, {"timer": {"running": False, "ends_at": None}, "messages": []})
+                    if action == "start":
+                        shared["timer"] = {"running": True, "ends_at": time.time() + seconds}
+                    elif action == "stop":
+                        shared["timer"] = {"running": False, "ends_at": None}
+                    await broadcast_room(code)
                 continue
 
             name = str(
@@ -455,6 +571,8 @@ async def study_room_socket(websocket: WebSocket, room_code: str):
                     await broadcast_room(code)
                 else:
                     room_members.pop(code, None)
+                    room_shared.pop(code, None)
+@app.get("/api/activity/foreground")
 def foreground_application():
     """Return the foreground Windows process name; unsupported elsewhere."""
     name = _foreground_process_name()
