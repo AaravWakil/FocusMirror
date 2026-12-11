@@ -271,3 +271,7 @@ def get_activity_usage(days=7, session_key=None):
             GROUP BY source, name
             ORDER BY seconds DESC
         """, (cutoff,)).fetchall()
+
+
+def forget_database(path):
+    _ready.discard(path)

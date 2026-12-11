@@ -14,8 +14,11 @@ export function AuthGate({ children }: { children: ReactNode }) {
   const button = useRef<HTMLDivElement>(null)
 
   const load = async () => {
+    // Clear browser-local copies first so one Google account never inherits
+    // planner/journal data left behind by another account on this browser.
+    KEYS.forEach((key) => localStorage.removeItem(key))
     const saved = await call<Record<string, string>>('/api/state')
-    Object.entries(saved).forEach(([k, v]) => localStorage.setItem(k, v))
+    Object.entries(saved).forEach(([k, v]) => { if (KEYS.includes(k)) localStorage.setItem(k, v) })
     setUser(await call<User>('/api/profile'))
   }
 
@@ -30,6 +33,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
     if (!clientId) return
     const script = document.createElement('script')
     script.src = 'https://accounts.google.com/gsi/client'
+    script.onerror = () => setError('Google sign-in could not load. Check your connection, then reload.\n')
     script.onload = () => {
       const google = (window as any).google.accounts.id
       google.initialize({ client_id: clientId, callback: async ({ credential }: { credential: string }) => {
@@ -96,6 +100,7 @@ export function ProfileCard() {
           <label className="block">Name<input className={field} value={name} onChange={(e) => setName(e.target.value)} /></label>
           <label className="block">Daily goal (minutes)<input type="number" min={10} max={960} className={field} value={goal} onChange={(e) => setGoal(Number(e.target.value))} /></label>
           <button className="primary-button" onClick={() => user.save({ ...user, name, goal }).then(() => setOpen(false))}>Save profile</button>
+          {!user.email && <p className="text-amber-600">Google sign-in is off. Add GOOGLE_CLIENT_ID to backend/.env and restart the backend.</p>}
           {user.email && <button className="font-semibold text-violet-600" onClick={signOut}>Sign out</button>}
         </div>
       )}

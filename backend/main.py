@@ -9,8 +9,6 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Optional
 
-import cv2
-import numpy as np
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
@@ -22,10 +20,9 @@ from fastapi.responses import JSONResponse
 from database import (
     initialise_database, save_session, save_sensor_reading,
     get_sessions, get_sensor_readings, save_monitoring_session,
-    add_activity_time, get_activity_usage, update_monitoring_session, db_path,
+    add_activity_time, get_activity_usage, update_monitoring_session, db_path, forget_database,
 )
 from focus_tracker import FocusTracker
-from sensor import get_sensor_reading
 from webcam import save_snapshot as save_snapshot_bytes
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -72,10 +69,6 @@ class StudySessionIn(BaseModel):
     completed: bool = False
     notes: str = ""
     duration_minutes: float = Field(ge=0, le=1440)
-
-class EnvironmentIn(BaseModel):
-    mode: str = "simulator"
-    port: str = "COM3"
 
 class TrackingStateIn(BaseModel):
     state: str = Field(pattern="^(active|paused|stopped)$")
@@ -175,6 +168,47 @@ def create_session(payload: StudySessionIn):
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Could not save session: {exc}")
 
+def counted(rows):
+    """Drop manual sessions that overlap webcam monitoring, so time counts once."""
+    seen = [r for r in rows if (r.get("focus_seconds") or 0) + (r.get("away_seconds") or 0) > 0]
+    return seen + [r for r in rows if r not in seen and not any(
+        str(r["started_at"]) < str(m["ended_at"]) and str(r["ended_at"]) > str(m["started_at"]) for m in seen)]
+
+@app.get("/api/report")
+def report():
+    today = datetime.now().date()
+    weeks, hours = [0.0, 0.0], {}
+    for r in counted(rows_as_dicts(get_sessions())):
+        start = datetime.fromisoformat(str(r["started_at"])[:19])
+        age = (today - start.date()).days
+        monitored = (r.get("focus_seconds") or 0) + (r.get("away_seconds") or 0) > 0
+        minutes = (r.get("focus_seconds") or 0) / 60 if monitored else (r.get("duration_minutes") or 0)
+        if 0 <= age < 14:
+            weeks[age // 7] += minutes
+        if 0 <= age < 7:
+            hours[start.hour] = hours.get(start.hour, 0) + minutes
+    usage = get_activity_usage(7)
+    return {"this_week": weeks[0], "last_week": weeks[1],
+            "best_hour": max(hours, key=hours.get) if hours else None, "top": usage[0][1] if usage else None}
+
+@app.get("/api/export")
+def export_data():
+    uid = current_user.get()
+    return {"profile": auth.profile(uid), "saved": auth.get_state(uid), "sessions": rows_as_dicts(get_sessions()),
+            "activity": get_activity_usage(90)}
+
+@app.delete("/api/account")
+def delete_account():
+    uid = current_user.get()
+    tracking.pop(uid, None)
+    path = db_path()
+    path.unlink(missing_ok=True)
+    forget_database(path)
+    for image in SNAPSHOT_DIR.glob(f"{uid}_*.jpg"):
+        image.unlink()
+    auth.delete_user(uid)
+    return {"deleted": True}
+
 @app.get("/api/dashboard")
 def dashboard(period: str = "week"):
     all_rows = rows_as_dicts(get_sessions())
@@ -193,7 +227,7 @@ def dashboard(period: str = "week"):
     daily = []
     for offset in range(7):
         day = week_start + timedelta(days=offset)
-        day_rows = [r for r in rows if r.get("started_at") and str(r["started_at"])[:10] == day.isoformat()]
+        day_rows = [r for r in counted(rows) if r.get("started_at") and str(r["started_at"])[:10] == day.isoformat()]
         f = sum(float(r.get("focus_seconds") or 0) for r in day_rows)
         a = sum(float(r.get("away_seconds") or 0) for r in day_rows)
         # Manual study blocks count as focused time; monitored blocks use measured focus/away.
@@ -214,11 +248,6 @@ def dashboard(period: str = "week"):
         cursor -= timedelta(days=1)
     while cursor.isoformat() in dates:
         streak, cursor = streak + 1, cursor - timedelta(days=1)
-    latest_readings = get_sensor_readings(1)
-    latest_env = None
-    if latest_readings:
-        item = latest_readings[0]
-        latest_env = {"recorded_at": item[1], "lux": item[2], "motion": item[3], "source": item[4]}
     return {
         "study": {
             "sessions": len(study),
@@ -237,22 +266,8 @@ def dashboard(period: str = "week"):
         "daily": daily,
         "streak": streak,
         "recent_sessions": rows[:12],
-        "environment": latest_env,
+        "environment": None,
     }
-
-@app.post("/api/environment/read")
-def read_environment(payload: EnvironmentIn):
-    try:
-        reading = get_sensor_reading(mode=payload.mode, port=payload.port)
-        save_sensor_reading(reading["lux"], reading.get("motion"), reading["source"])
-        return {**reading, "recorded_at": datetime.now().isoformat(timespec="seconds")}
-    except Exception as exc:
-        raise HTTPException(status_code=503, detail=str(exc))
-
-@app.get("/api/environment/history")
-def environment_history(limit: int = 100):
-    rows = get_sensor_readings(max(1, min(limit, 1000)))
-    return [{"id": r[0], "recorded_at": r[1], "lux": r[2], "motion": r[3], "source": r[4]} for r in rows]
 
 @app.post("/api/snapshots")
 async def upload_snapshot(request: Request):
@@ -377,15 +392,6 @@ async def live_updates(websocket: WebSocket):
 # ---------------------------------------------------------
 
 
-def decode_webcam_frame(frame_bytes: bytes):
-    """Decode a binary JPEG frame received from the browser."""
-    image_array = np.frombuffer(frame_bytes, dtype=np.uint8)
-    frame = cv2.imdecode(image_array, cv2.IMREAD_COLOR)
-    if frame is None:
-        return None
-    return frame
-
-
 @app.websocket("/ws/focus")
 async def webcam_focus_socket(websocket: WebSocket):
     if not await socket_user(websocket):
@@ -404,11 +410,6 @@ async def webcam_focus_socket(websocket: WebSocket):
 
     tracker = FocusTracker()
     tracker.start_session()
-
-    face_detector = cv2.CascadeClassifier(
-        cv2.data.haarcascades +
-        "haarcascade_frontalface_default.xml"
-    )
 
     try:
         while True:
@@ -433,25 +434,10 @@ async def webcam_focus_socket(websocket: WebSocket):
             if text_message == "stop":
                 break
 
-            # The frontend sends binary JPEG images.
-            frame_bytes = message.get("bytes")
-            if not frame_bytes:
+            # The browser sends only "present" or "away", never video.
+            if text_message not in ("present", "away"):
                 continue
-
-            frame = decode_webcam_frame(frame_bytes)
-            if frame is None:
-                continue
-
-            gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
-
-            faces = face_detector.detectMultiScale(
-                gray,
-                scaleFactor=1.1,
-                minNeighbors=5,
-                minSize=(30, 30)
-            )
-
-            tracker.update(len(faces) > 0)
+            tracker.update(text_message == "present")
 
             stats = tracker.get_stats()
             if stats["total_time"] >= 1 and time.time() - saved_at >= 2:
@@ -477,6 +463,9 @@ async def webcam_focus_socket(websocket: WebSocket):
 
 @app.websocket("/ws/rooms/{room_code}")
 async def study_room_socket(websocket: WebSocket, room_code: str):
+    # Rooms are account-backed: reject anonymous sockets before accepting them.
+    if not await socket_user(websocket):
+        return
     code = "".join(
         ch for ch in room_code.upper() if ch.isalnum()
     )[:24]

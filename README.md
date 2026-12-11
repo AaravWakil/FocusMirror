@@ -124,3 +124,16 @@ The planner, journal, session-review notes, and distraction warning thresholds a
 - Focus tracker unit tests pass for focus/away accumulation and pause handling.
 - The updated React/TypeScript source passes TypeScript TSX transpilation (syntax check).
 - A full Vite production build could not be run in the packaging environment because npm registry access timed out. On the target Windows computer, run `npm install` in `frontend`, then `npm run build` to perform the full dependency-backed build.
+
+
+## Cloud deployment: website and desktop activity tracking
+
+The Chrome extension can report active website domains to the deployed backend. Reload the unpacked extension after updating it, sign in to the deployed FocusMirror site, and keep the extension enabled. In `chrome://extensions`, check that the extension has access to `focusmirror-frontend.onrender.com`. It records domains only while a FocusMirror session is active.
+
+A cloud server cannot inspect applications running on your Windows computer. For desktop app names, run the included local companion: copy the bearer token for your signed-in FocusMirror session from the browser's local storage key `fm-token`, then launch `start_desktop_tracker.bat` and paste the token when prompted. The companion sends foreground process names only while a session is active. It does not capture window contents, keystrokes, or screenshots. Keep the token private; stop the companion when finished.
+
+## Google accounts and durable profiles
+
+Set `GOOGLE_CLIENT_ID` in the backend Render service environment and add `https://focusmirror-frontend.onrender.com` as an authorised JavaScript origin in Google Cloud OAuth settings. The frontend must be rebuilt/redeployed after frontend environment changes. Mount a persistent Render disk at the backend data directory (`backend/data`) so account profiles, tokens, sessions and saved preferences survive service restarts/redeploys. Without a persistent disk, SQLite data on the Render filesystem may be lost.
+
+The profile and saved planner/journal/preferences are scoped to the signed-in Google account. Study sessions and activity history are stored in that account's private SQLite database.

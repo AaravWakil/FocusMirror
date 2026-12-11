@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
+import { loadDetector, nudge } from './detector'
+import { WeeklyReport } from './Report'
 import { ProfileCard, useUser } from './Account'
 import { api, wsUrl, WS_BASE, type DashboardData, type ApiSession } from './api'
 import {
@@ -90,7 +92,6 @@ export default function App() {
   const [showAllSessions, setShowAllSessions] = useState(false)
   const [notificationsOpen, setNotificationsOpen] = useState(false)
   const [profileOpen, setProfileOpen] = useState(false)
-  const [environment, setEnvironment] = useState({ lux: 0, movement: 'No reading', updated: 'not yet updated' })
 
   useEffect(() => {
     if (!sessionActive || sessionPaused) return
@@ -103,13 +104,6 @@ export default function App() {
       const data = await api.dashboard(selectedPeriod)
       setDashboard(data)
       setSessions(data.recent_sessions.map(sessionFromApi))
-      if (data.environment) {
-        setEnvironment({
-          lux: Number(data.environment.lux || 0),
-          movement: data.environment.motion === null ? 'Unavailable' : data.environment.motion ? 'Detected' : 'Low',
-          updated: new Date(data.environment.recorded_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }),
-        })
-      }
       setApiError('')
     } catch (error) {
       setApiError(error instanceof Error ? error.message : 'Could not connect to the Python backend')
@@ -205,20 +199,6 @@ export default function App() {
     setElapsed(0)
   }
 
-  const refreshEnvironment = async () => {
-    try {
-      const reading = await api.environment()
-      setEnvironment({
-        lux: reading.lux,
-        movement: reading.motion === null ? 'Unavailable' : reading.motion ? 'Detected' : 'Low',
-        updated: 'just now',
-      })
-      await refreshDashboard()
-    } catch (error) {
-      setApiError(error instanceof Error ? error.message : 'Could not read environment sensors')
-    }
-  }
-
   const weekData = dashboard?.daily?.length ? dashboard.daily.map((item) => ({
     day: item.day, focus: item.focus, hours: `${Math.floor(item.focus_minutes / 60)}h ${Math.round(item.focus_minutes % 60)}m`,
   })) : []
@@ -244,7 +224,6 @@ export default function App() {
             <NavLink icon={<TimerReset />} label="Focus sessions" href="#sessions" />
             <NavLink icon={<Video />} label="Webcam & breaks" href="#webcam" />
             <NavLink icon={<Monitor />} label="Websites & apps" href="#activity" />
-            <NavLink icon={<Lightbulb />} label="Environment" href="#environment" />
             <NavLink icon={<BarChart3 />} label="Insights" href="#insights" />
             <NavLink icon={<Sparkles />} label="Focus Studio" href="#focus-studio" />
           </nav>
@@ -323,7 +302,7 @@ export default function App() {
                   <Sparkles size={16} /> Welcome back
                 </p>
                 <h1 className="text-3xl font-bold tracking-[-0.04em] sm:text-4xl">Make today count.</h1>
-                <p className="mt-2 text-sm text-slate-500 sm:text-base">A clear view of your study rhythm and environment.</p>
+                <p className="mt-2 text-sm text-slate-500 sm:text-base">A clear view of your study rhythm.</p>
               </div>
               <div className="flex items-center gap-2">
                 <button onClick={() => refreshDashboard()} className="flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-600 shadow-sm hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300" aria-label="Refresh dashboard"><RefreshCw size={14} /> Refresh</button>
@@ -424,6 +403,8 @@ export default function App() {
             <p className="mt-4 text-xs leading-5 text-slate-400">Website tracking records domain names only, not page contents. Desktop app tracking records the foreground process name. Tracking runs only while a focus session is active.</p>
           </section>
 
+          <WeeklyReport />
+
           <CameraSection onSessionSaved={refreshDashboard} sessionPaused={sessionPaused} sessionActive={sessionActive} />
 
           <UpgradeSuite activityUsage={activityUsage} />
@@ -458,26 +439,6 @@ export default function App() {
               </div>
             </div>
 
-            <div id="environment" className="card scroll-mt-28 p-5 sm:p-7">
-              <div className="flex items-start justify-between">
-                <div>
-                  <h2 className="section-title">Environment</h2>
-                  <p className="section-subtitle">Your study space right now</p>
-                </div>
-                <button onClick={refreshEnvironment} className="flex items-center gap-1.5 rounded-full bg-slate-100 px-2.5 py-1 text-[11px] font-semibold text-slate-600 transition hover:bg-slate-200 active:scale-95 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700" aria-label="Refresh environment readings">
-                  <RefreshCw size={12} /> Refresh
-                </button>
-              </div>
-              <div className="mt-7 grid grid-cols-2 gap-3">
-                <EnvironmentItem icon={<Lightbulb />} label="Ambient light" value={`${environment.lux} lux`} status={environment.lux > 320 && environment.lux < 380 ? 'Ideal range' : 'Consider adjusting'} />
-                <EnvironmentItem icon={<Activity />} label="Movement" value={environment.movement} status={environment.movement === 'Low' ? 'No distractions' : 'Some activity'} />
-              </div>
-              <div className="mt-5 rounded-xl bg-slate-950 p-4 text-white">
-                <div className="flex items-center gap-2 text-xs font-semibold text-violet-300"><Sparkles size={14} /> SMART TIP</div>
-                <p className="mt-2 text-sm leading-5 text-slate-300">{environment.lux > 320 && environment.lux < 380 ? 'Your space is set up well for focused work. Keep your current lighting.' : 'Adjust your desk light toward 350 lux to reduce eye strain.'}</p>
-              </div>
-              <p className="mt-3 text-right text-[10px] font-medium text-slate-400">Updated {environment.updated}</p>
-            </div>
           </section>
 
           <footer className="mt-10 flex flex-col items-center justify-between gap-3 border-t border-slate-200 py-6 text-xs text-slate-400 sm:flex-row dark:border-slate-800">
@@ -629,8 +590,9 @@ function UpgradeSuite({ activityUsage }: { activityUsage: ActivityItem[] }) {
     setPeers([])
 
     // WS_BASE is already the backend WebSocket origin (wss:// on Render).
+    const roomToken = localStorage.getItem('fm-token') || ''
     const socket = new WebSocket(
-      `${WS_BASE}/ws/rooms/${encodeURIComponent(code)}`
+      `${WS_BASE}/ws/rooms/${encodeURIComponent(code)}?token=${encodeURIComponent(roomToken)}`
     )
 
     socket.onopen = () => {
@@ -652,7 +614,7 @@ function UpgradeSuite({ activityUsage }: { activityUsage: ActivityItem[] }) {
     }
 
     socket.onerror = () => {
-      setRoomStatus('Connection failed. Check the backend WebSocket.')
+      setRoomStatus('Connection failed. Check sign-in, backend availability and WebSocket configuration.')
     }
 
     socket.onclose = () => {
@@ -686,7 +648,7 @@ function UpgradeSuite({ activityUsage }: { activityUsage: ActivityItem[] }) {
   useEffect(() => { const fn = () => setFullscreen(Boolean(document.fullscreenElement)); document.addEventListener('fullscreenchange', fn); return () => document.removeEventListener('fullscreenchange', fn) }, [])
 
   return <section id="focus-studio" className="mt-8 scroll-mt-24 space-y-6">
-    <div className="flex flex-wrap items-end justify-between gap-3"><div><p className="text-xs font-bold uppercase tracking-[.18em] text-violet-600">FocusMirror Plus</p><h2 className="mt-1 text-2xl font-bold tracking-tight">Your focus studio</h2><p className="section-subtitle">Plan, focus, reflect and grow — saved locally in this browser.</p></div><button className="primary-button" onClick={enterFullscreen}>{fullscreen ? 'Exit full screen' : 'Distraction-free mode'}</button></div>
+    <div className="flex flex-wrap items-end justify-between gap-3"><div><p className="text-xs font-bold uppercase tracking-[.18em] text-violet-600">FocusMirror Plus</p><h2 className="mt-1 text-2xl font-bold tracking-tight">Your focus studio</h2><p className="section-subtitle">Plan, focus, reflect and grow — your planner, journal and preferences sync to your signed-in account.</p></div><button className="primary-button" onClick={enterFullscreen}>{fullscreen ? 'Exit full screen' : 'Distraction-free mode'}</button></div>
     {celebrate && <div className="celebration-banner" role="status">🎉 Nice work! Progress saved — keep the momentum going.</div>}
     <div className="grid gap-4 sm:grid-cols-3">
       <div className="card p-4"><p className="text-xs font-semibold text-slate-500">WEBCAM FOCUS ACCURACY</p><p className="mt-2 text-2xl font-bold">{webcamFocus === null ? '—' : `${webcamFocus}%`}</p><p className="text-xs text-slate-400">Average face-presence time in monitored sessions</p></div>
@@ -747,6 +709,9 @@ function CameraSection({ onSessionSaved, sessionPaused, sessionActive }: { onSes
   const [memoryMatched, setMemoryMatched] = useState<number[]>([])
   const [breathing, setBreathing] = useState(false)
 
+  const pausedRef = useRef(sessionPaused)
+  pausedRef.current = sessionPaused
+
   const stopCamera = () => {
     if (frameTimerRef.current !== null) window.clearInterval(frameTimerRef.current)
     frameTimerRef.current = null
@@ -770,7 +735,7 @@ function CameraSection({ onSessionSaved, sessionPaused, sessionActive }: { onSes
 
   useEffect(() => {
     const socket = socketRef.current
-    if (socket?.readyState === WebSocket.OPEN) socket.send(sessionPaused || !sessionActive ? 'pause' : 'resume')
+    if (socket?.readyState === WebSocket.OPEN) socket.send(sessionPaused ? 'pause' : 'resume')
   }, [sessionPaused, sessionActive])
 
   const startCamera = async () => {
@@ -795,24 +760,28 @@ function CameraSection({ onSessionSaved, sessionPaused, sessionActive }: { onSes
       const socket = new WebSocket(wsUrl('/ws/focus'))
       socketRef.current = socket
       socket.onmessage = (event) => {
-        try { setFocusStats(JSON.parse(event.data)) } catch { /* ignore malformed frames */ }
+        try { const data = JSON.parse(event.data); if (data.error) setCameraError(data.error); else setFocusStats(data) } catch { /* ignore malformed frames */ }
       }
-      socket.onclose = () => { onSessionSaved() }
-      socket.onerror = () => setCameraError('The Python focus monitor could not connect. Check that the backend is running.')
-      socket.onopen = () => {
-        if (sessionPaused || !sessionActive) socket.send('pause')
+      socket.onclose = (event) => {
+        if (socketRef.current === socket) {
+          setCameraError(event.code === 1008 ? 'Your sign-in expired. Sign in again, then restart camera tracking.' : 'The tracking connection closed. Check the backend logs and reconnect.');
+          stopCamera();
+        }
+        onSessionSaved()
+      }
+      socket.onerror = () => setCameraError('Could not connect to the focus-tracking WebSocket. Check the backend URL, sign-in token and Render logs.')
+      window.Notification?.requestPermission()
+      socket.onopen = async () => {
+        const detect = await loadDetector().catch((error) => { setCameraError(`Face detection failed to load: ${error instanceof Error ? error.message : 'unknown error'}`); return null })
+        if (!detect) return
+        if (socket.readyState !== WebSocket.OPEN || socketRef.current !== socket || !streamRef.current) return
+        if (pausedRef.current) socket.send('pause')
         frameTimerRef.current = window.setInterval(() => {
           const video = videoRef.current
-          const canvas = canvasRef.current
-          if (!video || !canvas || video.readyState < 2 || socket.readyState !== WebSocket.OPEN || sessionPaused || !sessionActive) return
-          const width = 480
-          const height = Math.max(1, Math.round(width * video.videoHeight / video.videoWidth))
-          canvas.width = width
-          canvas.height = height
-          const context = canvas.getContext('2d')
-          if (!context) return
-          context.drawImage(video, 0, 0, width, height)
-          canvas.toBlob((blob) => { if (blob && socket.readyState === WebSocket.OPEN) socket.send(blob) }, 'image/jpeg', 0.65)
+          if (!video || video.readyState < 2 || socket.readyState !== WebSocket.OPEN || pausedRef.current) return
+          const present = detect(video)
+          socket.send(present ? 'present' : 'away')
+          nudge(present)
         }, 500)
       }
     } catch (error) {
@@ -864,8 +833,7 @@ function CameraSection({ onSessionSaved, sessionPaused, sessionActive }: { onSes
           <p className="section-subtitle">Check your setup and save reference photos directly in your browser</p>
         </div>
         <div className="flex items-center gap-2 rounded-full bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300">
-          <span className="size-1.5 rounded-full bg-emerald-500" /> Private · processed by your local Python backend
-        </div>
+          <span className="size-1.5 rounded-full bg-emerald-500" /> Private · processed in your browser</div>
       </div>
 
       <div className="grid gap-6 xl:grid-cols-[1.65fr_1fr]">
@@ -905,7 +873,7 @@ function CameraSection({ onSessionSaved, sessionPaused, sessionActive }: { onSes
                 <Video size={17} /> Turn camera on
               </button>
             )}
-            <p className="text-center text-xs text-slate-500 sm:ml-auto sm:text-right">Frames are sent to your local Python backend</p>
+            <p className="text-center text-xs text-slate-500 sm:ml-auto sm:text-right">Video stays in your browser</p>
           </div>
           {cameraError && (
             <div role="alert" className="border-t border-red-100 bg-red-50 px-4 py-3 text-sm font-medium text-red-700 dark:border-red-500/20 dark:bg-red-500/10 dark:text-red-300">{cameraError}</div>

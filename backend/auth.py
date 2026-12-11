@@ -5,9 +5,9 @@ from pathlib import Path
 
 BASE = Path(__file__).resolve().parent
 if (BASE / ".env").exists():
-    for line in (BASE / ".env").read_text().splitlines():
+    for line in (BASE / ".env").read_text(encoding="utf-8-sig").splitlines():
         if "=" in line and not line.startswith("#"):
-            os.environ.setdefault(*[p.strip() for p in line.split("=", 1)])
+            os.environ.setdefault(*[p.strip().strip("\"'") for p in line.split("=", 1)])
 CLIENT_ID = os.getenv("GOOGLE_CLIENT_ID", "")  # empty = local guest mode
 current_user: ContextVar[str] = ContextVar("current_user", default="")
 
@@ -24,8 +24,10 @@ def _hash(t): return hashlib.sha256(t.encode()).hexdigest()
 def login(credential):
     from google.auth.transport import requests
     from google.oauth2 import id_token
-    i = id_token.verify_oauth2_token(credential, requests.Request(), CLIENT_ID)
-    token = secrets.token_urlsafe(32)
+    i = id_token.verify_oauth2_token(credential, requests.Request(), CLIENT_ID, clock_skew_in_seconds=30)
+    if not i.get("email_verified"):
+        raise ValueError("Google account email is not verified")
+    token = secrets.token_urlsafe(48)
     with db() as c:
         c.execute("INSERT INTO users(id,email,name,picture) VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET email=excluded.email,picture=excluded.picture",
                   (i["sub"], i.get("email", ""), i.get("name", ""), i.get("picture", "")))
@@ -46,7 +48,8 @@ def logout(token):
 def profile(uid):
     with db() as c:
         r = c.execute("SELECT email,name,picture,goal FROM users WHERE id=?", (uid,)).fetchone()
-    return dict(zip(("email", "name", "picture", "goal"), r or ("", "Guest", "", 180)))
+    values = r or ("", "Guest", "", 180)
+    return {"email": values[0] or "", "name": values[1] or "Guest", "picture": values[2] or "", "goal": values[3] or 180}
 
 def update_profile(uid, name, goal):
     with db() as c:
@@ -59,3 +62,9 @@ def get_state(uid):
 def put_state(uid, values):
     with db() as c:
         c.executemany("INSERT OR REPLACE INTO state VALUES(?,?,?)", [(uid, k, v) for k, v in values.items()])
+
+
+def delete_user(uid):
+    with db() as c:
+        for table, column in (("users", "id"), ("tokens", "user_id"), ("state", "user_id")):
+            c.execute(f"DELETE FROM {table} WHERE {column}=?", (uid,))
