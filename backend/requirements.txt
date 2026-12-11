@@ -5,3 +5,4 @@ google-auth>=2.29
 requests>=2.31
 Pillow>=10.0
 psutil>=5.9
+opencv-python-headless>=4.10.0
