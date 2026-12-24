@@ -1,4 +1,5 @@
 import sqlite3
+from contextlib import contextmanager
 from pathlib import Path
 
 from auth import current_user
@@ -18,12 +19,23 @@ def db_path():
     return DATA_DIR / f"user_{uid}.db" if uid else DB_PATH
 
 
+@contextmanager
 def get_connection():
     path = db_path()
     if path not in _ready:
         _ready.add(path)
         initialise_database()
-    return sqlite3.connect(path)
+    conn = sqlite3.connect(path, timeout=30)
+    try:
+        conn.execute("PRAGMA busy_timeout=30000")
+        conn.execute("PRAGMA journal_mode=WAL")
+        yield conn
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
 
 
 def update_monitoring_session(row_id, ended_at, focus, away, interruptions, percentage):

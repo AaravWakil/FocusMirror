@@ -1,5 +1,6 @@
 """Google sign-in, app tokens, profiles and saved user data."""
 import hashlib, os, secrets, sqlite3, time
+from contextlib import contextmanager
 from contextvars import ContextVar
 from pathlib import Path
 
@@ -11,13 +12,23 @@ if (BASE / ".env").exists():
 CLIENT_ID = os.getenv("GOOGLE_CLIENT_ID", "")  # empty = local guest mode
 current_user: ContextVar[str] = ContextVar("current_user", default="")
 
+@contextmanager
 def db():
     (BASE / "data").mkdir(exist_ok=True)
-    c = sqlite3.connect(BASE / "data" / "accounts.db")
-    c.executescript("""CREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY,email TEXT,name TEXT,picture TEXT,goal INTEGER DEFAULT 180);
-    CREATE TABLE IF NOT EXISTS tokens(hash TEXT PRIMARY KEY,user_id TEXT,expires REAL);
-    CREATE TABLE IF NOT EXISTS state(user_id TEXT,key TEXT,value TEXT,PRIMARY KEY(user_id,key));""")
-    return c
+    c = sqlite3.connect(BASE / "data" / "accounts.db", timeout=30)
+    try:
+        c.execute("PRAGMA busy_timeout=30000")
+        c.execute("PRAGMA journal_mode=WAL")
+        c.executescript("""CREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY,email TEXT,name TEXT,picture TEXT,goal INTEGER DEFAULT 180);
+        CREATE TABLE IF NOT EXISTS tokens(hash TEXT PRIMARY KEY,user_id TEXT,expires REAL);
+        CREATE TABLE IF NOT EXISTS state(user_id TEXT,key TEXT,value TEXT,PRIMARY KEY(user_id,key));""")
+        yield c
+        c.commit()
+    except Exception:
+        c.rollback()
+        raise
+    finally:
+        c.close()
 
 def _hash(t): return hashlib.sha256(t.encode()).hexdigest()
 

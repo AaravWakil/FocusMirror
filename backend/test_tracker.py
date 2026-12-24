@@ -16,8 +16,8 @@ class FocusTrackerTests(unittest.TestCase):
             tracker.update(True)
             stats = tracker.get_stats()
 
-        self.assertAlmostEqual(stats['focus_time'], 3.0, places=1)
-        self.assertAlmostEqual(stats['away_time'], 6.0, places=1)
+        self.assertAlmostEqual(stats['focus_time'], 8.0, places=1)
+        self.assertAlmostEqual(stats['away_time'], 1.0, places=1)
         self.assertEqual(stats['interruptions'], 1)
         self.assertTrue(stats['face_detected'])
 
@@ -33,6 +33,19 @@ class FocusTrackerTests(unittest.TestCase):
 
         self.assertAlmostEqual(stats['focus_time'], 1.0, places=1)
         self.assertEqual(stats['away_time'], 0)
+
+    def test_short_absence_is_counted_as_focus_during_grace_period(self):
+        with patch('focus_tracker.time.time', side_effect=[100, 101, 103, 104, 105]):
+            tracker = FocusTracker(away_threshold=5.0)
+            tracker.start_session()
+            tracker.update(True)
+            tracker.update(False)
+            tracker.update(True)
+            stats = tracker.get_stats()
+
+        self.assertAlmostEqual(stats['focus_time'], 4.0, places=1)
+        self.assertAlmostEqual(stats['away_time'], 0.0, places=1)
+        self.assertEqual(stats['interruptions'], 0)
 
 
 if __name__ == '__main__':

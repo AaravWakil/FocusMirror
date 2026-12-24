@@ -26,19 +26,24 @@ from focus_tracker import FocusTracker
 from webcam import save_snapshot as save_snapshot_bytes
 
 BASE_DIR = Path(__file__).resolve().parent
-SNAPSHOT_DIR = BASE_DIR / "snapshots"
+SNAPSHOT_DIR = BASE_DIR / "data" / "snapshots"
 SNAPSHOT_DIR.mkdir(exist_ok=True)
 
 app = FastAPI(title="Focus Mirror API", version="2.0.0")
 @app.middleware("http")
 async def require_user(request: Request, call_next):
     path = request.url.path
+    context_token = None
     if request.method != "OPTIONS" and path.startswith("/api/") and path != "/api/health" and not path.startswith("/api/auth/"):
         uid = auth.user_for(request.headers.get("authorization", "").removeprefix("Bearer "))
         if uid is None:
             return JSONResponse({"detail": "Sign in required"}, status_code=401)
-        current_user.set(uid)
-    return await call_next(request)
+        context_token = current_user.set(uid)
+    try:
+        return await call_next(request)
+    finally:
+        if context_token is not None:
+            current_user.reset(context_token)
 
 app.add_middleware(
     CORSMiddleware,

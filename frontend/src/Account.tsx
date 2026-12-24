@@ -31,10 +31,14 @@ export function AuthGate({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (!clientId) return
+    let cancelled = false
     const script = document.createElement('script')
     script.src = 'https://accounts.google.com/gsi/client'
-    script.onerror = () => setError('Google sign-in could not load. Check your connection, then reload.\n')
+    script.async = true
+    script.id = 'focusmirror-google-identity'
+    script.onerror = () => { if (!cancelled) setError('Google sign-in could not load. Check your connection, then reload.') }
     script.onload = () => {
+      if (cancelled || !button.current) return
       const google = (window as any).google.accounts.id
       google.initialize({ client_id: clientId, callback: async ({ credential }: { credential: string }) => {
         try {
@@ -46,6 +50,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
       google.renderButton(button.current, { theme: 'outline', size: 'large', width: 280 })
     }
     document.head.appendChild(script)
+    return () => { cancelled = true; script.remove(); button.current?.replaceChildren() }
   }, [clientId])
 
   // Save planner, journal, notes and limits to the account whenever they change

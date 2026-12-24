@@ -37,3 +37,10 @@ build/
 Thumbs.db
 
 backend/data/
+!backend/data/
+!backend/data/.gitkeep
+
+# Local databases and user data
+backend/data/*.db
+backend/data/*.sqlite
+backend/data/*.sqlite3

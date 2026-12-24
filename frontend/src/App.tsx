@@ -3,42 +3,7 @@ import { loadDetector, nudge } from './detector'
 import { WeeklyReport } from './Report'
 import { ProfileCard, useUser } from './Account'
 import { api, wsUrl, WS_BASE, type DashboardData, type ApiSession } from './api'
-import {
-  Activity,
-  BarChart3,
-  Bell,
-  BookOpen,
-  Brain,
-  Camera,
-  Check,
-  ChevronRight,
-  CirclePause,
-  Clock3,
-  Download,
-  Focus,
-  Image,
-  Palette,
-  Pause,
-  PlayCircle,
-  Globe,
-  Monitor,
-  Gamepad2,
-  Lightbulb,
-  Menu,
-  MoreHorizontal,
-  Moon,
-  Play,
-  RefreshCw,
-  Sparkles,
-  Sun,
-  Target,
-  TimerReset,
-  Trash2,
-  Video,
-  VideoOff,
-  X,
-  Zap,
-} from 'lucide-react'
+import { Activity, BarChart3, Bell, BookOpen, Brain, Camera, Check, ChevronRight, CirclePause, Clock3, Download, Focus, Image, Palette, Pause, PlayCircle, Globe, Monitor, Gamepad2, Lightbulb, Menu, MoreHorizontal, Moon, Play, RefreshCw, Sparkles, Sun, Target, TimerReset, Trash2, Video, VideoOff, X, Zap, CircleCheck, Flame, Trophy, Lock, CloudRain } from 'lucide-react'
 
 
 type Session = {
@@ -75,7 +40,7 @@ export default function App() {
     const saved = window.localStorage.getItem('focus-mirror-theme')
     return saved ? saved === 'dark' : window.matchMedia('(prefers-color-scheme: dark)').matches
   })
-  const [accent, setAccent] = useState(() => window.localStorage.getItem('focus-mirror-accent') || 'violet')
+  const [accent, setAccent] = useState(() => window.localStorage.getItem('focus-mirror-accent') || 'emerald')
   const [paletteOpen, setPaletteOpen] = useState(false)
   const [menuOpen, setMenuOpen] = useState(false)
   const [sessionActive, setSessionActive] = useState(false)
@@ -649,7 +614,7 @@ function UpgradeSuite({ activityUsage }: { activityUsage: ActivityItem[] }) {
 
   return <section id="focus-studio" className="mt-8 scroll-mt-24 space-y-6">
     <div className="flex flex-wrap items-end justify-between gap-3"><div><p className="text-xs font-bold uppercase tracking-[.18em] text-violet-600">FocusMirror Plus</p><h2 className="mt-1 text-2xl font-bold tracking-tight">Your focus studio</h2><p className="section-subtitle">Plan, focus, reflect and grow — your planner, journal and preferences sync to your signed-in account.</p></div><button className="primary-button" onClick={enterFullscreen}>{fullscreen ? 'Exit full screen' : 'Distraction-free mode'}</button></div>
-    {celebrate && <div className="celebration-banner" role="status">🎉 Nice work! Progress saved — keep the momentum going.</div>}
+    {celebrate && <div className="celebration-banner" role="status"><CircleCheck className="inline size-4 align-[-2px]" aria-hidden="true" /> Nice work! Progress saved — keep the momentum going.</div>}
     <div className="grid gap-4 sm:grid-cols-3">
       <div className="card p-4"><p className="text-xs font-semibold text-slate-500">WEBCAM FOCUS ACCURACY</p><p className="mt-2 text-2xl font-bold">{webcamFocus === null ? '—' : `${webcamFocus}%`}</p><p className="text-xs text-slate-400">Average face-presence time in monitored sessions</p></div>
       <div className="card p-4"><p className="text-xs font-semibold text-slate-500">WEBCAM AWAY TIME</p><p className="mt-2 text-2xl font-bold">{webcamAwayMinutes} min</p><p className="text-xs text-slate-400">Total recorded away time</p></div>
@@ -657,7 +622,7 @@ function UpgradeSuite({ activityUsage }: { activityUsage: ActivityItem[] }) {
     </div>
     <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
       <div className="card p-5"><p className="text-xs font-semibold text-slate-500">TOTAL XP</p><p className="mt-2 text-3xl font-bold">{xp.toLocaleString()} <span className="text-sm text-violet-600">XP</span></p><p className="mt-1 text-xs text-slate-400">Level {level}</p><div className="progress-track mt-4"><span style={{ width: `${levelProgress}%` }} /></div><p className="mt-2 text-xs text-slate-400">{500 - xp % 500} XP to next level</p></div>
-      <div className="card p-5"><p className="text-xs font-semibold text-slate-500">CURRENT STREAK</p><p className="mt-2 text-3xl font-bold">🔥 {streak} days</p><p className="mt-1 text-xs text-slate-400">Based on saved sessions</p></div>
+      <div className="card p-5"><p className="text-xs font-semibold text-slate-500">CURRENT STREAK</p><p className="mt-2 text-3xl font-bold"><Flame className="inline size-4 align-[-2px]" aria-hidden="true" /> {streak} days</p><p className="mt-1 text-xs text-slate-400">Based on saved sessions</p></div>
       <div className="card p-5"><p className="text-xs font-semibold text-slate-500">STUDY TIME</p><p className="mt-2 text-3xl font-bold">{Math.floor(totalMinutes / 60)}h {Math.round(totalMinutes % 60)}m</p><p className="mt-1 text-xs text-slate-400">From your session history</p></div>
       <div className="card p-5"><p className="text-xs font-semibold text-slate-500">TODAY'S CHALLENGE</p><p className="mt-2 text-xl font-bold">25-minute focus</p><p className="mt-1 text-xs text-slate-400">{challengeDone ? '✓ Completed today' : 'Complete one 25+ minute session'}</p></div>
     </div>
@@ -666,7 +631,7 @@ function UpgradeSuite({ activityUsage }: { activityUsage: ActivityItem[] }) {
         <div className="pomodoro-ring mx-auto my-5" style={{ '--progress': `${100 - pomodoroSeconds / ((pomodoroBreak ? 5 : pomodoroMinutes) * 60) * 100}%` } as React.CSSProperties}><div><strong>{String(Math.floor(pomodoroSeconds / 60)).padStart(2, '0')}:{String(pomodoroSeconds % 60).padStart(2, '0')}</strong><span>{pomodoroBreak ? 'REST' : 'FOCUS'}</span></div></div>
         <div className="flex flex-wrap items-center justify-center gap-2"><label className="text-xs text-slate-500">Focus minutes <select className="ml-2 rounded-lg border border-slate-200 bg-transparent p-2 dark:border-slate-700" value={pomodoroMinutes} onChange={(e) => { setPomodoroMinutes(Number(e.target.value)); setPomodoroSeconds(Number(e.target.value) * 60); setPomodoroRunning(false); setPomodoroBreak(false) }}><option value={15}>15</option><option value={25}>25</option><option value={45}>45</option><option value={50}>50</option></select></label><button className="primary-button" onClick={() => setPomodoroRunning((v) => !v)}>{pomodoroRunning ? 'Pause timer' : 'Start timer'}</button><button className="secondary-button" onClick={resetPomodoro}>Reset</button></div>
       </div>
-      <div className="card p-5 sm:p-6"><h3 className="font-bold">Achievements</h3><p className="section-subtitle">Milestones unlocked by your real activity</p><div className="mt-4 grid gap-3 sm:grid-cols-2">{achievements.map((a) => <div key={a.title} className={`rounded-xl border p-3 ${a.unlocked ? 'border-violet-200 bg-violet-50/70 dark:border-violet-500/20 dark:bg-violet-500/10' : 'border-slate-100 bg-slate-50 dark:border-slate-800 dark:bg-slate-800/40'}`}><p className="text-sm font-semibold">{a.unlocked ? '🏆' : '🔒'} {a.title}</p><p className="mt-1 text-xs text-slate-500">{a.detail}</p></div>)}</div></div>
+      <div className="card p-5 sm:p-6"><h3 className="font-bold">Achievements</h3><p className="section-subtitle">Milestones unlocked by your real activity</p><div className="mt-4 grid gap-3 sm:grid-cols-2">{achievements.map((a) => <div key={a.title} className={`rounded-xl border p-3 ${a.unlocked ? 'border-violet-200 bg-violet-50/70 dark:border-violet-500/20 dark:bg-violet-500/10' : 'border-slate-100 bg-slate-50 dark:border-slate-800 dark:bg-slate-800/40'}`}><p className="text-sm font-semibold">{a.unlocked ? <Trophy className="inline size-4 align-[-2px]" aria-hidden="true" /> : <Lock className="inline size-4 align-[-2px]" aria-hidden="true" />} {a.title}</p><p className="mt-1 text-xs text-slate-500">{a.detail}</p></div>)}</div></div>
     </div>
     <div className="grid gap-6 xl:grid-cols-2">
       <div className="card p-5 sm:p-6"><h3 className="font-bold">Study planner & timetable</h3><p className="section-subtitle">Add tasks with a date and estimated duration</p><div className="mt-4 grid gap-2 sm:grid-cols-2"><input className="field-input sm:col-span-2" placeholder="What will you study?" value={taskTitle} onChange={(e) => setTaskTitle(e.target.value)} /><input className="field-input" type="date" value={taskDate} onChange={(e) => setTaskDate(e.target.value)} /><input className="field-input" type="number" min={5} max={600} value={taskMinutes} onChange={(e) => setTaskMinutes(Number(e.target.value))} /><button className="primary-button sm:col-span-2" onClick={addTask}>Add to timetable</button></div><div className="mt-4 max-h-64 space-y-2 overflow-auto">{planner.length === 0 && <p className="text-sm text-slate-400">Your planned tasks will appear here.</p>}{planner.map((t) => <div key={t.id} className="flex items-center gap-3 rounded-xl bg-slate-50 p-3 dark:bg-slate-800/60"><input type="checkbox" checked={t.done} onChange={(e) => setPlanner((old) => old.map((x) => x.id === t.id ? { ...x, done: e.target.checked } : x))} /><div className="min-w-0 flex-1"><p className={`truncate text-sm font-semibold ${t.done ? 'line-through opacity-50' : ''}`}>{t.title}</p><p className="text-xs text-slate-400">{t.date} · {t.minutes} min</p></div><button className="text-xs text-rose-500" onClick={() => setPlanner((old) => old.filter((x) => x.id !== t.id))}>Delete</button></div>)}</div></div>
@@ -677,7 +642,7 @@ function UpgradeSuite({ activityUsage }: { activityUsage: ActivityItem[] }) {
       <div className="card p-5 sm:p-6"><h3 className="font-bold">Distraction limits</h3><p className="section-subtitle">Set warning thresholds for tracked websites and apps</p><div className="mt-4 space-y-3">{activityUsage.length === 0 && <p className="text-sm text-slate-400">Start tracking to see sites and apps here. Limits warn inside FocusMirror; they do not block apps.</p>}{activityUsage.slice(0, 6).map((a) => { const minutes = Math.round(a.seconds / 60); const limit = limits[`${a.source}:${a.name}`] ?? 30; const exceeded = minutes >= limit; return <div key={`${a.source}:${a.name}`} className="flex items-center gap-3"><div className="min-w-0 flex-1"><p className="truncate text-sm font-semibold">{a.name}</p><p className={`text-xs ${exceeded ? 'font-semibold text-rose-500' : 'text-slate-400'}`}>{minutes} min used {exceeded ? '· Limit reached' : ''}</p></div><label className="text-xs text-slate-500">Warn at <input className="field-input ml-1 w-16 p-1.5" type="number" min={1} max={1440} value={limit} onChange={(e) => setLimits((old) => ({ ...old, [`${a.source}:${a.name}`]: Math.max(1, Number(e.target.value)) }))} /></label></div> })}</div><p className="mt-4 text-xs text-slate-400">Website limits rely on the optional Chrome extension. Hard blocking requires a separate browser/OS permission layer and is intentionally not simulated.</p></div>
     </div>
     <div className="grid gap-6 xl:grid-cols-2">
-      <div className="card p-5 sm:p-6"><h3 className="font-bold">Focus atmosphere</h3><p className="section-subtitle">Generated ambient noise runs locally in your browser</p><div className="mt-4 flex flex-wrap gap-2"><button className={sound === 'rain' ? 'primary-button' : 'secondary-button'} onClick={() => sound === 'rain' ? stopSound() : void startSound('rain')}>🌧 Soft rain</button><button className={sound === 'brown' ? 'primary-button' : 'secondary-button'} onClick={() => sound === 'brown' ? stopSound() : void startSound('brown')}>〰 Brown noise</button><button className="secondary-button" onClick={stopSound}>Stop sound</button></div><p className="mt-3 text-xs text-slate-400">Sound: {sound === 'off' ? 'off' : `${sound} playing`} · Keep volume low and stop any time.</p></div>
+      <div className="card p-5 sm:p-6"><h3 className="font-bold">Focus atmosphere</h3><p className="section-subtitle">Generated ambient noise runs locally in your browser</p><div className="mt-4 flex flex-wrap gap-2"><button className={sound === 'rain' ? 'primary-button' : 'secondary-button'} onClick={() => sound === 'rain' ? stopSound() : void startSound('rain')}><CloudRain className="inline size-4 align-[-2px]" aria-hidden="true" /> Soft rain</button><button className={sound === 'brown' ? 'primary-button' : 'secondary-button'} onClick={() => sound === 'brown' ? stopSound() : void startSound('brown')}>〰 Brown noise</button><button className="secondary-button" onClick={stopSound}>Stop sound</button></div><p className="mt-3 text-xs text-slate-400">Sound: {sound === 'off' ? 'off' : `${sound} playing`} · Keep volume low and stop any time.</p></div>
       <div className="card p-5 sm:p-6"><h3 className="font-bold">Live study room & leaderboard</h3><p className="section-subtitle">Invite friends to the same FocusMirror backend using a shared room code</p><div className="mt-4 grid gap-2 sm:grid-cols-2"><input className="field-input" placeholder="Your display name" value={roomName} onChange={(e) => setRoomName(e.target.value)} /><input className="field-input uppercase" placeholder="Room code e.g. MATH26" value={roomCode} onChange={(e) => setRoomCode(e.target.value.toUpperCase())} /></div><div className="mt-3 flex flex-wrap gap-2"><button className="primary-button" onClick={joinRoom}>Join room</button><button className="secondary-button" onClick={leaveRoom}>Leave room</button><button className="secondary-button" disabled={roomStatus !== 'Connected'} onClick={() => roomSocket?.readyState === WebSocket.OPEN && roomSocket.send(JSON.stringify({ type: 'score', name: roomName, xp }))}><RefreshCw size={14} /> Sync</button></div><p className="mt-3 text-xs text-slate-400">{roomStatus}. For friends outside your computer, the host must make the backend reachable on their network and share its address safely.</p><div className="mt-3 space-y-2">{[...peers].sort((a, b) => b.xp - a.xp).map((p, i) => <div key={`${p.name}-${i}`} className="flex items-center justify-between rounded-lg bg-slate-50 p-2 text-sm dark:bg-slate-800/60"><span>{i + 1}. {p.name}</span><strong>{p.xp.toLocaleString()} XP</strong></div>)}{roomStatus !== 'Connected' && <p className="text-xs text-slate-400">No live participants yet. Connect to share a room.</p>}</div><div className="mt-4 rounded-xl border border-slate-200 p-3 dark:border-slate-700"><div className="flex items-center justify-between gap-2"><div><p className="text-sm font-semibold">Shared 25-minute timer</p><p className="text-xs text-slate-400">Synchronized with everyone in this room</p></div><strong className="text-lg tabular-nums">{roomTimer.running && roomTimer.ends_at ? formatTime(Math.max(0, Math.ceil(roomTimer.ends_at - roomTimerNow / 1000))) : '25:00'}</strong></div><div className="mt-2 flex gap-2"><button className="primary-button" disabled={roomStatus !== 'Connected'} onClick={() => controlRoomTimer('start')}>Start shared timer</button><button className="secondary-button" disabled={roomStatus !== 'Connected'} onClick={() => controlRoomTimer('stop')}>Stop</button></div></div><div className="mt-4 rounded-xl border border-slate-200 p-3 dark:border-slate-700"><p className="text-sm font-semibold">Room chat</p><div className="mt-2 max-h-36 space-y-2 overflow-y-auto">{roomMessages.map((m, i) => <p key={`${m.sent_at}-${i}`} className="text-xs"><strong>{m.name}:</strong> {m.text}</p>)}{roomMessages.length === 0 && <p className="text-xs text-slate-400">No messages yet.</p>}</div><div className="mt-2 flex gap-2"><input className="field-input min-w-0 flex-1" value={roomMessage} onChange={(e) => setRoomMessage(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') sendRoomMessage() }} placeholder="Message your room" maxLength={300} /><button className="primary-button" disabled={roomStatus !== 'Connected' || !roomMessage.trim()} onClick={sendRoomMessage}>Send</button></div></div></div>
     </div>
     <div className="card p-5 sm:p-6"><div className="flex flex-wrap items-center justify-between gap-2"><div><h3 className="font-bold">Daily & weekly challenges</h3><p className="section-subtitle">Small, measurable goals based on your saved activity</p></div><span className="rounded-full bg-emerald-50 px-3 py-1 text-xs font-semibold text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300">{todayTasks.filter((t) => t.done).length}/{todayTasks.length} today's tasks done</span></div><div className="mt-4 grid gap-3 sm:grid-cols-3"><div className="rounded-xl bg-slate-50 p-4 dark:bg-slate-800/50"><p className="text-sm font-semibold">Daily: one 25-minute session</p><p className="mt-1 text-xs text-slate-500">{challengeDone ? 'Completed' : 'Not completed yet'}</p></div><div className="rounded-xl bg-slate-50 p-4 dark:bg-slate-800/50"><p className="text-sm font-semibold">Weekly: 5 study hours</p><p className="mt-1 text-xs text-slate-500">{Math.round(history.filter((s) => new Date(s.started_at).getTime() > Date.now() - 7 * 86400000).reduce((sum, s) => sum + Number(s.duration_minutes || 0), 0))}/300 minutes</p></div><div className="rounded-xl bg-slate-50 p-4 dark:bg-slate-800/50"><p className="text-sm font-semibold">Planner: finish 3 tasks</p><p className="mt-1 text-xs text-slate-500">{planner.filter((t) => t.done).length}/3 completed</p></div></div></div>

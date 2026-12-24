@@ -29,15 +29,17 @@ class FocusTracker:
             return
         elapsed = max(0.0, now - self.last_update)
         if self.is_away and self.away_started is not None:
-            absence = max(0.0, now - self.away_started)
-            if absence >= self.away_threshold:
-                counted_before = max(0.0, self.away_time)
-                self.away_time += elapsed
-                if not self._absence_counted:
-                    self.interruptions += 1
-                    self._absence_counted = True
-            else:
-                self.focus_time += elapsed
+            # The grace period is still treated as focused time. Only the part
+            # of this interval after the threshold is counted as away time.
+            threshold_at = self.away_started + self.away_threshold
+            away_from = max(self.last_update, threshold_at)
+            away_elapsed = max(0.0, now - away_from)
+            focus_elapsed = max(0.0, elapsed - away_elapsed)
+            self.focus_time += focus_elapsed
+            self.away_time += away_elapsed
+            if now >= threshold_at and not self._absence_counted:
+                self.interruptions += 1
+                self._absence_counted = True
         elif self.face_detected:
             self.focus_time += elapsed
         self.last_update = now
@@ -86,11 +88,11 @@ class FocusTracker:
         if not self.paused and self.ended_at is None and self.last_update is not None:
             elapsed = max(0.0, now - self.last_update)
             if self.is_away and self.away_started is not None:
-                absence = now - self.away_started
-                if absence >= self.away_threshold:
-                    away += elapsed
-                else:
-                    focus += elapsed
+                threshold_at = self.away_started + self.away_threshold
+                away_from = max(self.last_update, threshold_at)
+                away_elapsed = max(0.0, now - away_from)
+                focus += max(0.0, elapsed - away_elapsed)
+                away += away_elapsed
             elif self.face_detected:
                 focus += elapsed
         total = focus + away
